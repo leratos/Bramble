@@ -323,6 +323,28 @@ class TestDownload:
         again = await static.request("GET", f"/attachments/d/{download}")
         assert again.status_code == 404
 
+    async def test_head_does_not_consume_download_link(self, static: _Harness) -> None:
+        token = static.issue()
+        image, data = _png("RGBA", (40, 40))
+        await static.request("POST", f"/attachments/u/{token}", files=_files(data))
+        download = static.tickets().issue_download(
+            attachment_id="att_0000000000000000", project="bramble"
+        )
+        head = await static.request("HEAD", f"/attachments/d/{download}")
+        assert head.status_code == 405
+        assert head.headers["allow"] == "GET"
+        resp = await static.request("GET", f"/attachments/d/{download}")
+        assert resp.status_code == 200
+        assert decode(resp.content).tobytes() == image.tobytes()
+
+    async def test_head_does_not_consume_upload_link(self, static: _Harness) -> None:
+        token = static.issue()
+        head = await static.request("HEAD", f"/attachments/u/{token}")
+        assert head.status_code == 200
+        image, data = _png()
+        resp = await static.request("POST", f"/attachments/u/{token}", files=_files(data))
+        assert resp.status_code == 200, resp.text
+
     async def test_download_ticket_is_not_an_upload_ticket(self, static: _Harness) -> None:
         download = static.tickets().issue_download(
             attachment_id="att_0000000000000000", project="bramble"

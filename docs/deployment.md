@@ -302,9 +302,10 @@ Die Upload- und Download-Links (`/attachments/u/…`, `/attachments/d/…`)
 leitet nginx bisher **nicht** weiter. Für den Livetest den Block
 `location ^~ /attachments/` aus
 [`deploy/plesk-nginx-directives.conf`](../deploy/plesk-nginx-directives.conf)
-zusätzlich in Plesk eintragen. Er enthält `access_log off` (das
-Link-Geheimnis steht im Pfad) und `client_max_body_size 6m` (5 MB Datei plus
-Multipart-Rahmen). Ohne Flag antwortet das Backend dort mit 404; der Block
+zusätzlich in Plesk eintragen. Er enthält `access_log off` und
+`error_log /dev/null` (das Link-Geheimnis steht im Pfad, und nginx schreibt
+die Anfragezeile z. B. bei zu großen Uploads ins Error-Log) sowie
+`client_max_body_size 6m` (5 MB Datei plus Multipart-Rahmen). Ohne Flag antwortet das Backend dort mit 404; der Block
 darf also stehen bleiben.
 
 Aktivieren (Drop-in, nicht die Unit-Datei editieren):

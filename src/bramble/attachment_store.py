@@ -182,12 +182,17 @@ class AttachmentStore:
                 )
                 conn.execute("COMMIT")
             except BaseException:
-                conn.execute("ROLLBACK")
-                if created_file:
-                    # Still under the write lock (rollback ran, the
-                    # connection is not closed yet): nobody else can have
-                    # referenced the file meanwhile.
-                    path.unlink(missing_ok=True)
+                try:
+                    if created_file:
+                        # Remove the file BEFORE the rollback: ROLLBACK
+                        # releases the write lock at once, and a concurrent
+                        # save of the same image could then reference this
+                        # file and commit before we unlink it.
+                        path.unlink(missing_ok=True)
+                finally:
+                    # A failed COMMIT may already have ended the transaction.
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
                 raise
 
         return Attachment(

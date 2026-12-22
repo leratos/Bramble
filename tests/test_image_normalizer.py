@@ -264,6 +264,17 @@ class TestAreaLimit:
             ImageNormalizer().normalize(data)
         assert opened == []
 
+    def test_second_ihdr_is_rejected_before_decoding(self, monkeypatch) -> None:
+        # A small first IHDR passes the area check; Pillow would take the
+        # size from the second one (8000x8000) and allocate for that.
+        big = struct.pack(">IIBBBBB", 8000, 8000, 8, 2, 0, 0, 0)
+        data = raw_png(2, 1, 8, 0, [bytes([1, 2])], before_idat=chunk(b"IHDR", big))
+        opened = []
+        monkeypatch.setattr(Image, "open", lambda *a, **k: opened.append(1))
+        with pytest.raises(ImageRejected, match="more than one IHDR"):
+            ImageNormalizer().normalize(data)
+        assert opened == []
+
     def test_jpeg_area_rejected_before_load(self, monkeypatch) -> None:
         data = encode(Image.new("RGB", (40, 30)), "JPEG")
         normalizer = ImageNormalizer(AttachmentLimits(max_pixels=1000))

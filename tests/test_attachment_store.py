@@ -109,6 +109,46 @@ class TestSaveAndGet:
         with pytest.raises(FileNotFoundError):
             store.read_png(saved)
 
+    def test_failed_save_removes_its_file_while_holding_the_lock(
+        self, store: AttachmentStore, db: JournalDB, monkeypatch
+    ) -> None:
+        # If the INSERT fails after the file was written, the file must be
+        # removed before ROLLBACK releases the write lock; otherwise a
+        # concurrent save of the same image could reference the file and
+        # commit before it is unlinked.
+        with sqlite3.connect(db.db_path) as conn:
+            conn.execute(
+                "CREATE TRIGGER fail_insert BEFORE INSERT ON journal_attachments "
+                "WHEN NEW.id = 'att_0000000000000001' "
+                "BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
+            )
+        image = _image()
+        locked_at_unlink: list[bool] = []
+        original_unlink = Path.unlink
+
+        def probing_unlink(self, *args, **kwargs):
+            probe = sqlite3.connect(db.db_path, timeout=0, isolation_level=None)
+            try:
+                probe.execute("BEGIN IMMEDIATE")
+                probe.execute("ROLLBACK")
+                locked_at_unlink.append(False)
+            except sqlite3.OperationalError:
+                locked_at_unlink.append(True)
+            finally:
+                probe.close()
+            return original_unlink(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", probing_unlink)
+        with pytest.raises(sqlite3.IntegrityError, match="injected failure"):
+            _save(store, "att_0000000000000001", image)
+        monkeypatch.undo()
+
+        assert locked_at_unlink == [True]
+        assert not store.file_path(image.sha256).exists()
+        # The store is usable again afterwards (no transaction left open).
+        _save(store, "att_0000000000000002", image)
+        assert store.file_path(image.sha256).read_bytes() == image.png
+
     def test_parallel_saves_of_same_id_one_wins(
         self, db: JournalDB, tmp_path: Path
     ) -> None:

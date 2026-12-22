@@ -162,6 +162,10 @@ class ImageNormalizer:
         image = _open(data, "PNG")
         if image.format != "PNG" or getattr(image, "n_frames", 1) != 1:
             raise ImageRejected("animated PNG (APNG) is not supported")
+        if image.size != (header.width, header.height):
+            # Defence in depth: the size Pillow will decode must be the one
+            # whose area was checked before any pixel buffer is allocated.
+            raise ImageRejected("the PNG file is malformed (inconsistent header)")
         color_dropped = _has_color_info(image)
         _load(image)
         reference = _png_to_canonical(image, header)
@@ -251,6 +255,10 @@ def _scan_png(data: bytes) -> _PngHeader:
     position = offset
     while position + 8 <= len(data):
         length, chunk_type = struct.unpack(">I4s", data[position : position + 8])
+        if chunk_type == b"IHDR" and position != offset:
+            # Pillow would take its size from the LAST IHDR, bypassing the
+            # area and bit-depth checks done on the first one.
+            raise ImageRejected("the PNG file is malformed (more than one IHDR)")
         if chunk_type == b"acTL":
             animated = True
         elif chunk_type == b"tRNS" and color_type == 0 and length >= 2:

@@ -124,7 +124,7 @@ class AttachmentRoutes:
         if not self._allowed(request):
             return self._message(request, 429, "Too many requests; slow down.")
         token = request.path_params.get("ticket", "")
-        if request.method == "GET":
+        if request.method in ("GET", "HEAD"):
             ticket = self._tickets.peek(token, "upload")
             if ticket is None:
                 return self._message(request, 404, _NOT_FOUND)
@@ -134,6 +134,16 @@ class AttachmentRoutes:
     async def download(self, request: Request) -> Response:
         if not self._allowed(request):
             return self._message(request, 429, "Too many requests; slow down.")
+        if request.method != "GET":
+            # Starlette answers HEAD on GET routes implicitly. A link checker
+            # or chat preview sending HEAD must not use up the one-time link.
+            return _secure(
+                PlainTextResponse(
+                    "error: use GET to download.\n",
+                    status_code=405,
+                    headers={"Allow": "GET"},
+                )
+            )
         token = request.path_params.get("ticket", "")
         ticket = self._tickets.claim(token, "download")
         if ticket is None:
