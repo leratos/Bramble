@@ -45,7 +45,7 @@ Zu Beginn einer Arbeitssitzung:
   gehören:
   - `README.md` für Architektur, Setup, alle MCP-Tools und DB-Schema.
   - `docs/concepts/...` vor Beginn einer Phase oder Änderung am betreffenden
-    Konzeptbereich (aktuell `phase-4e-...`).
+    Konzeptbereich (aktuell `phase-7-image-attachments.md`).
   - `docs/ai-client-setup.md` für Client-Anbindung und Arbeitsregeln.
 
 Wichtig:
@@ -69,11 +69,10 @@ Während der Arbeit:
   ...)` schreiben.
 - Nach abgeschlossener substantieller Arbeit: einen Abschluss-Eintrag mit
   `journal_append(project="bramble", status="abgeschlossen", ...)` schreiben.
-- Open-Items schließen (append-only): Sobald Phase 4f deployed ist, den
-  Abschluss-Eintrag per Link `resolves -> <id des in_arbeit-Eintrags>`
-  verknüpfen. Das ist das zuverlässigste Schließsignal für
-  `journal_open_items`/`journal_context`; der alte Eintrag wird nicht
-  verändert.
+- Open-Items schließen (append-only): den Abschluss-Eintrag per Link
+  `resolves -> <id des in_arbeit-Eintrags>` verknüpfen. Das ist
+  das zuverlässigste Schließsignal für `journal_open_items`/
+  `journal_context`; der alte Eintrag wird nicht verändert.
 - "Offen" wird inferiert, nicht nur am Status abgelesen:
   `journal_open_items` blendet effektiv geschlossene Items aus und markiert
   alte unresolved-Items als `stale` (`open_state`/`resolution_reason` im
@@ -130,7 +129,9 @@ Während der Arbeit:
 
 - Source of Truth: `pyproject.toml`. `requirements.txt` nur für Freeze/Export.
 - Laufzeit-Deps: `fastmcp` (>=3,<4), `starlette`, `jinja2`, `uvicorn`,
-  `argon2-cffi`, `python-json-logger`. Dev: `pytest`, `pytest-asyncio`.
+  `argon2-cffi`, `python-json-logger`, `pillow`, `python-multipart`. Dev:
+  `pytest`, `pytest-asyncio`, `ruff`.
+- `pillow` nur lazy hinter den Bild-Flags importieren, nie im Eager-Pfad.
 - Keine neuen Dependencies ohne Rückfrage; begründe, warum sie nötig sind.
 
 ## Error Handling
@@ -176,7 +177,9 @@ Während der Arbeit:
   reine Tooling-/Doku-Änderungen auf `chore/kurzbeschreibung`.
 - Branch-Namen lowercase, Bindestriche.
 - Reihenfolge Journal <-> Commit: zuerst `journal_append` (ID merken), dann
-  committen und `bramble#<id>` in den Commit-Text schreiben.
+  committen und `Journal: bramble#<id>` als eigene Zeile in den Commit-Text
+  schreiben. Der `commit-msg`-Hook lehnt Commits ohne diese Zeile ab; bei
+  trivialen Commits geht `Journal: skipped (Grund)`.
 - Am Ende der Phase/des Pakets committen. Vor Commit relevante Tests ausführen
   und im Abschluss nennen.
 - Keinen Pull Request erstellen; das macht der Nutzer.
@@ -184,7 +187,7 @@ Während der Arbeit:
 ## Sessions und Chat-Management
 
 - Jede neue Phase möglichst eigene Session; sprechende Session-Namen, z. B.
-  `phase-4e-journal-workflows`.
+  `phase-7-1-image-upload`.
 - Architekturfragen vor Code-Umsetzung zuerst planen.
 - Wenn Antworten unzuverlässiger werden oder Kontext fehlt: aktiv melden.
 

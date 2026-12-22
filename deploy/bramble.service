@@ -62,6 +62,17 @@ Environment=BRAMBLE_OAUTH_ALLOW_WRITE=false
 # docs/concepts/phase-7-0-image-probe-spike.md.
 Environment=BRAMBLE_ENABLE_IMAGE_PROBE=false
 
+# Phase 7 image attachments (docs/concepts/phase-7-image-attachments.md).
+# Off by default. Switch on only together with the nginx location
+# "/attachments/" (deploy/plesk-nginx-directives.conf); until Phase 7.4
+# (backup + restore test) only for the live test with synthetic images, then
+# back to false. The directory lies inside ReadWritePaths=/opt/bramble/data.
+# The base URL builds the one-time upload/download links (no fallback to the
+# OAuth base URL); the server refuses to start with the flag on but no URL.
+Environment=BRAMBLE_ENABLE_ATTACHMENTS=false
+Environment=BRAMBLE_ATTACHMENTS_DIR=/opt/bramble/data/attachments
+Environment=BRAMBLE_ATTACHMENTS_PUBLIC_BASE_URL=https://journal.last-strawberry.com
+
 # Confidential static client secret (the DCR fallback) and any other OAuth
 # secrets live here, never in the repo. The leading '-' makes the file
 # optional, so a DCR-only deployment needs none. Create it with

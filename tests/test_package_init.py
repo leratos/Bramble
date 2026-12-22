@@ -122,8 +122,52 @@ class TestPackageImportSurface:
                 m for m in sys.modules
                 if m == "PIL" or m.startswith("PIL.")
                 or "image_probe" in m or m.startswith("bramble.probe_")
+                or m.startswith("bramble.attachment") or m.startswith("bramble.image_")
+                or m == "bramble.normalized_image"
             ]
             assert not leaked, leaked
+            print("ok")
+            """
+        )
+        assert result.returncode == 0, result.stderr
+        assert "ok" in result.stdout
+
+    def test_journal_db_and_init_path_do_not_load_pillow(self) -> None:
+        # Phase 7.1: the attachment table lives in journal_db's schema, but
+        # scripts/init_db.py (JournalDB only) must stay free of Pillow.
+        result = _run(
+            """
+            import sys, tempfile, pathlib
+            from bramble.journal_db import JournalDB
+            db = JournalDB(pathlib.Path(tempfile.mkdtemp()) / "x.db")
+            db.initialize()
+            leaked = [m for m in sys.modules if m == "PIL" or m.startswith("PIL.")]
+            assert not leaked, leaked
+            print("ok")
+            """
+        )
+        assert result.returncode == 0, result.stderr
+        assert "ok" in result.stdout
+
+    def test_attachments_on_loads_pillow_only_then(self) -> None:
+        # Sanity check of the probe above: with the flag on, the lazy imports
+        # do happen (otherwise the leak test would prove nothing).
+        result = _run(
+            """
+            import sys, tempfile, pathlib
+            from bramble.journal_db import JournalDB
+            from bramble.journal_mcp_server import JournalMCPServer
+            tmp = pathlib.Path(tempfile.mkdtemp())
+            db = JournalDB(tmp / "x.db")
+            db.initialize()
+            JournalMCPServer(
+                db,
+                enable_attachments=True,
+                attachments_dir=tmp / "att",
+                attachments_public_base_url="https://journal.example.com",
+            )
+            assert "PIL" in sys.modules
+            assert "bramble.image_normalizer" in sys.modules
             print("ok")
             """
         )

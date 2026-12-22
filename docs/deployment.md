@@ -63,10 +63,12 @@ python3 -m venv .venv
 
 `pip install .` (nicht `-e`) installiert das Paket samt
 Laufzeit-Abhängigkeiten (`fastmcp`, `python-json-logger`, ab Phase 7.0 auch
-`pillow`) fest in die venv – passend zur schreibgeschützten Härtung der
-`systemd`-Unit. Kommt eine neue Laufzeit-Abhängigkeit hinzu (z. B. `pillow`
-mit Phase 7.0), muss `pip install .` nach dem Code-Update erneut laufen,
-sonst startet der Dienst bzw. das betroffene Feature nicht.
+`pillow`, ab Phase 7.1 `python-multipart` als direkte Abhängigkeit) fest in
+die venv – passend zur schreibgeschützten Härtung der `systemd`-Unit. Kommt
+eine neue Laufzeit-Abhängigkeit hinzu (z. B. `pillow` mit Phase 7.0) oder
+ein neues Template (Phase 7.1: `templates/attachments/`), muss
+`pip install .` nach dem Code-Update erneut laufen, sonst startet der Dienst
+bzw. das betroffene Feature nicht.
 
 Abschließend gehören alle Dateien dem Service-User:
 
@@ -293,6 +295,51 @@ unter `https://journal.last-strawberry.com/mcp/` erreichbar.
 Client-IP; ein vom Client mitgeschickter, gefälschter Header wird
 überschrieben. Bramble vertraut dem Header nur, weil der Request von
 `127.0.0.1` (diesem Proxy) kommt.
+
+### 6b. Bild-Anhänge (Phase 7.1, nur mit Feature-Flag)
+
+Die Upload- und Download-Links (`/attachments/u/…`, `/attachments/d/…`)
+leitet nginx bisher **nicht** weiter. Für den Livetest den Block
+`location ^~ /attachments/` aus
+[`deploy/plesk-nginx-directives.conf`](../deploy/plesk-nginx-directives.conf)
+zusätzlich in Plesk eintragen. Er enthält `access_log off` und
+`error_log /dev/null` (das Link-Geheimnis steht im Pfad, und nginx schreibt
+die Anfragezeile z. B. bei zu großen Uploads ins Error-Log) sowie
+`client_max_body_size 6m` (5 MB Datei plus Multipart-Rahmen). Ohne Flag antwortet das Backend dort mit 404; der Block
+darf also stehen bleiben.
+
+Aktivieren (Drop-in, nicht die Unit-Datei editieren):
+
+```sh
+sudo -u bramble /opt/bramble/.venv/bin/pip install .   # neue Dep + Templates
+sudo systemctl edit bramble
+#   [Service]
+#   Environment=BRAMBLE_ENABLE_ATTACHMENTS=true
+#   Environment=BRAMBLE_ATTACHMENTS_PUBLIC_BASE_URL=https://journal.last-strawberry.com
+sudo systemctl daemon-reload
+sudo systemctl restart bramble
+journalctl -u bramble -n 30 --no-pager   # Warnung "image attachments enabled"
+```
+
+`BRAMBLE_ATTACHMENTS_DIR` steht in der Unit auf
+`/opt/bramble/data/attachments` und liegt damit in `ReadWritePaths`; der
+Server legt das Verzeichnis beim Start an (Modus 0750, Dateien 0640). Ohne
+Basis-URL bricht der Start mit Flag ab (gewollt). Es gibt **keinen** Rückfall
+auf `BRAMBLE_OAUTH_PUBLIC_BASE_URL`.
+
+Prüfen, dass kein Link-Geheimnis im Log landet:
+
+```sh
+journalctl -u bramble --since "10 min ago" | grep "/attachments/"
+#   erwartet: nur "/attachments/u/<redacted>" bzw. "/attachments/d/<redacted>"
+```
+
+**Bis Phase 7.4 nur synthetische Testbilder** (Löschweg und Backup fehlen
+noch; Borg sichert `/opt/bramble/data/attachments` bisher nicht). Nach dem
+Livetest das Flag wieder auf `false` setzen und neu starten. Rollback: Flag
+aus; Tabelle und Dateien bleiben, Einträge bleiben lesbar. Ungebundene
+Uploads entfernt der Server nach 24 Stunden selbst. Testprotokoll:
+[`docs/concepts/phase-7-1-livetest.md`](concepts/phase-7-1-livetest.md).
 
 ---
 

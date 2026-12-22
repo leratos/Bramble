@@ -21,7 +21,9 @@ script defined in :file:`pyproject.toml`.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
+from bramble.access_log_redactor import install_access_log_redactor
 from bramble.auth_validator import AuthValidator
 from bramble.journal_db import JournalDB
 from bramble.journal_mcp_server import JournalMCPServer
@@ -50,9 +52,20 @@ def main() -> None:
     )
 
     if config.transport == "stdio":
+        if config.enable_attachments:
+            # Upload links need the http routes; stdio has none (decision
+            # #1876): keep the feature off instead of refusing to start.
+            logger.warning(
+                "BRAMBLE_ENABLE_ATTACHMENTS is ignored on the stdio transport; "
+                "image attachments need the http transport"
+            )
         server = JournalMCPServer(db, enable_image_probe=config.enable_image_probe)
         server.run(transport="stdio")
     else:
+        # One-time attachment links carry their secret in the URL path; keep
+        # it out of uvicorn's access log (both http paths, flag on or off).
+        install_access_log_redactor()
+        attachment_kwargs = _attachment_kwargs(config)
         db.register_projects(load_token_map(config.tokens_file).keys())
         rate_limiter = RateLimiter(
             per_token_rpm=config.rate_limit_per_token,
@@ -74,6 +87,7 @@ def main() -> None:
                 oauth_grant_store=grant_store,
                 oauth_allow_write=allow_write,
                 enable_image_probe=config.enable_image_probe,
+                **attachment_kwargs,
             )
             logger.info("OAuth authorization server enabled for http transport")
         else:
@@ -83,13 +97,31 @@ def main() -> None:
                 auth_validator=auth_validator,
                 rate_limiter=rate_limiter,
                 enable_image_probe=config.enable_image_probe,
+                **attachment_kwargs,
             )
         if config.enable_image_probe:
             logger.warning(
                 "image probe enabled: journal_image_probe is registered "
                 "(Phase-7.0 spike; switch BRAMBLE_ENABLE_IMAGE_PROBE off after testing)"
             )
+        if config.enable_attachments:
+            logger.warning(
+                "image attachments enabled: upload links and /attachments/ routes "
+                "are active (Phase 7.1; synthetic test images only until 7.4)"
+            )
         server.run(transport="http", host=config.host, port=config.port)
+
+
+def _attachment_kwargs(config: ServerConfig) -> dict[str, Any]:
+    """Phase-7 attachment arguments for :class:`JournalMCPServer` (http only)."""
+
+    if not config.enable_attachments:
+        return {}
+    return {
+        "enable_attachments": True,
+        "attachments_dir": config.attachments_dir,
+        "attachments_public_base_url": config.attachments_public_base_url,
+    }
 
 
 def _build_oauth_stack(config: ServerConfig):

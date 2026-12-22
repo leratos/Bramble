@@ -8,7 +8,10 @@ from pathlib import Path
 import pytest
 
 from bramble.server_config import (
+    ENV_ATTACHMENTS_DIR,
+    ENV_ATTACHMENTS_PUBLIC_BASE_URL,
     ENV_DB_PATH,
+    ENV_ENABLE_ATTACHMENTS,
     ENV_ENABLE_IMAGE_PROBE,
     ENV_ENABLE_OAUTH,
     ENV_HOST,
@@ -279,3 +282,101 @@ class TestFromSources:
             argv=["--enable-oauth"], env={ENV_ENABLE_OAUTH: "false"}
         )
         assert cfg.enable_oauth is True
+
+
+# ---------------------------------------------------------------------------
+# Phase 7.1: image attachments
+# ---------------------------------------------------------------------------
+class TestAttachmentSettings:
+    def _http(self, **kwargs) -> ServerConfig:
+        return ServerConfig(
+            db_path=Path("./data/bramble.db"),
+            transport="http",
+            host="127.0.0.1",
+            port=8765,
+            log_level="INFO",
+            **kwargs,
+        )
+
+    def test_defaults_off(self) -> None:
+        cfg = ServerConfig.from_sources(argv=[], env={})
+        assert cfg.enable_attachments is False
+        assert cfg.attachments_dir == Path("./data/attachments")
+        assert cfg.attachments_public_base_url is None
+
+    def test_env_values(self) -> None:
+        cfg = ServerConfig.from_sources(
+            argv=["--transport", "http"],
+            env={
+                ENV_ENABLE_ATTACHMENTS: "true",
+                ENV_ATTACHMENTS_DIR: "/opt/bramble/data/attachments",
+                ENV_ATTACHMENTS_PUBLIC_BASE_URL: "https://journal.example.com/",
+            },
+        )
+        assert cfg.enable_attachments is True
+        assert cfg.attachments_dir == Path("/opt/bramble/data/attachments")
+        # Trailing slash stripped so links never contain "//attachments".
+        assert cfg.attachments_public_base_url == "https://journal.example.com"
+
+    def test_cli_overrides_env(self) -> None:
+        cfg = ServerConfig.from_sources(
+            argv=[
+                "--transport",
+                "http",
+                "--enable-attachments",
+                "--attachments-dir",
+                "x/att",
+                "--attachments-public-base-url",
+                "https://cli.example.com",
+            ],
+            env={ENV_ATTACHMENTS_PUBLIC_BASE_URL: "https://env.example.com"},
+        )
+        assert cfg.enable_attachments is True
+        assert cfg.attachments_dir == Path("x/att")
+        assert cfg.attachments_public_base_url == "https://cli.example.com"
+
+    def test_flag_on_http_without_base_url_refuses(self) -> None:
+        with pytest.raises(ValueError, match=ENV_ATTACHMENTS_PUBLIC_BASE_URL):
+            self._http(enable_attachments=True)
+
+    def test_blank_env_base_url_counts_as_missing(self) -> None:
+        with pytest.raises(ValueError, match=ENV_ATTACHMENTS_PUBLIC_BASE_URL):
+            ServerConfig.from_sources(
+                argv=["--transport", "http"],
+                env={ENV_ENABLE_ATTACHMENTS: "1", ENV_ATTACHMENTS_PUBLIC_BASE_URL: "  "},
+            )
+
+    def test_flag_on_stdio_without_base_url_is_allowed(self) -> None:
+        # stdio keeps the feature off (decision #1876), so no URL is needed.
+        cfg = ServerConfig.from_sources(argv=[], env={ENV_ENABLE_ATTACHMENTS: "true"})
+        assert cfg.enable_attachments is True
+        assert cfg.transport == "stdio"
+
+    def test_no_fallback_to_oauth_base_url(self) -> None:
+        with pytest.raises(ValueError, match=ENV_ATTACHMENTS_PUBLIC_BASE_URL):
+            ServerConfig.from_sources(
+                argv=["--transport", "http"],
+                env={
+                    ENV_ENABLE_ATTACHMENTS: "true",
+                    "BRAMBLE_OAUTH_PUBLIC_BASE_URL": "https://journal.example.com",
+                },
+            )
+
+    @pytest.mark.parametrize(
+        "url",
+        ["http://journal.example.com", "journal.example.com", "ftp://x", "https://h/?q=1"],
+    )
+    def test_invalid_base_urls(self, url: str) -> None:
+        with pytest.raises(ValueError, match=ENV_ATTACHMENTS_PUBLIC_BASE_URL):
+            self._http(enable_attachments=True, attachments_public_base_url=url)
+
+    @pytest.mark.parametrize("url", ["http://localhost:8765", "http://127.0.0.1:8765"])
+    def test_plain_http_only_for_localhost(self, url: str) -> None:
+        cfg = self._http(enable_attachments=True, attachments_public_base_url=url)
+        assert cfg.attachments_public_base_url == url
+
+    def test_type_checks(self) -> None:
+        with pytest.raises(TypeError):
+            self._http(enable_attachments="yes")
+        with pytest.raises(TypeError):
+            self._http(attachments_dir="data/att")
