@@ -81,6 +81,11 @@ translation:
 | `journal_resolve(project, resolves=[ids], title=None, content=None)` | Close open `in_arbeit` entries: writes one append-only entry with `resolves` links to the ids and reports `resolved`/`skipped` (missing / other project / not in_arbeit / already resolved) |
 | `journal_list_projects()` | `(project, entry_count, last_timestamp)` per project, most recent activity first |
 
+Two more tools exist only while `BRAMBLE_ENABLE_ATTACHMENTS=true` (Phase 7.1,
+see [Image attachments](#image-attachments-phase-71)):
+`journal_attachment_upload_link(project, description, role="evidence")` (write
+tool) and `journal_attachment_get(attachment_id, view="preview", crop=None)`.
+
 ### Open items in the append-only model
 
 The journal never edits entries; a completion is a new entry. A raw
@@ -163,6 +168,9 @@ Priority: CLI argument > environment variable > default.
 | `--rate-limit-per-ip N` | `BRAMBLE_RATE_LIMIT_PER_IP` | `120` |
 | `--enable-oauth` | `BRAMBLE_ENABLE_OAUTH` | `false` |
 | `--enable-image-probe` | `BRAMBLE_ENABLE_IMAGE_PROBE` | `false` |
+| `--enable-attachments` | `BRAMBLE_ENABLE_ATTACHMENTS` | `false` |
+| `--attachments-dir PATH` | `BRAMBLE_ATTACHMENTS_DIR` | `./data/attachments` |
+| `--attachments-public-base-url URL` | `BRAMBLE_ATTACHMENTS_PUBLIC_BASE_URL` | – (required when attachments are on, http) |
 
 Logs are written as JSON to stderr (stdout is reserved for the MCP protocol
 on the stdio transport).
@@ -215,6 +223,46 @@ check, per client, whether the model really sees MCP images; the solution is
 only written to the server log. Keep it **off** outside that test. Details,
 test protocol and results:
 [`docs/concepts/phase-7-0-image-probe-spike.md`](docs/concepts/phase-7-0-image-probe-spike.md).
+
+### Image attachments (Phase 7.1)
+
+Journal entries will carry images as evidence (reference poses, expected vs.
+actual renders, error screenshots). Phase 7.1 delivers upload and retrieval
+behind `BRAMBLE_ENABLE_ATTACHMENTS` (**off by default**; flag off = unchanged
+tool list, no `/attachments/` routes, Pillow never imported). Binding images to
+entries follows in 7.2, admin deletion in 7.3, backup in 7.4. Until 7.4 only
+synthetic test images. Concept:
+[`docs/concepts/phase-7-image-attachments.md`](docs/concepts/phase-7-image-attachments.md).
+
+Flow (one way for every client):
+
+1. `journal_attachment_upload_link(project, description, role)` reserves an
+   `att_<16 hex>` id and returns a one-time upload link (10 minutes, one
+   successful upload, bound to the project, no read access). It is a write
+   tool: same auth, grant and project binding as `journal_append`.
+2. Upload: `curl -F "file=@image.png" <upload_url>` (Claude Code, Codex), or
+   open the link in a browser / on a phone and pick a file. PNG or JPEG, at
+   most 5 MB and 16 megapixels.
+3. `journal_attachment_get(attachment_id, view="preview"|"original",
+   crop=[x, y, w, h])` returns a text block with metadata followed by the image
+   (no `structuredContent`). The text states `pixel_exact`; a scaled preview is
+   never presented as the original. Originals above 1,450,000 B come back as a
+   one-time download link.
+
+Storage is pixel-exact: every upload is decoded, converted losslessly
+(palette, 1-bit, `tRNS` become real channels; JPEG is rotated per EXIF) and
+stored as a freshly encoded PNG without metadata; the server decodes the
+result again and compares the pixels before storing. 16-bit PNG, APNG, MPO
+and CMYK are rejected. Files live under
+`<attachments_dir>/<sha[0:2]>/<sha256>.png` (identical images share a file),
+rows in `journal_attachments`. Limits: 500 MB per project, uploads never bound
+to an entry are removed after 24 hours.
+
+The `/attachments/` routes run without MCP auth (FastMCP custom routes); the
+link secret and the per-IP rate limit protect them, invalid/expired/used links
+all answer the same 404 without an `auth_failed` event. Link secrets are never
+logged: nginx has `access_log off` for the location, and the backend redacts
+them in the uvicorn access log.
 
 ### Admin UI
 
@@ -331,6 +379,7 @@ Bramble/
 │   └── journal.txt      # legacy import source; no new entries
 ├── deploy/              # example systemd/Nginx/Fail2Ban configs (adapt to your host)
 ├── scripts/
+│   ├── attachment_pixel_check.py  # Phase-7.1 live test: test images, pixel compare
 │   ├── gen_admin_secret.py
 │   ├── gen_token.py     # create/rotate project tokens
 │   ├── import_journal_txt.py

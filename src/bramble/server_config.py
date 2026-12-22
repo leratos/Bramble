@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 # ---------------------------------------------------------------------------
 # Defaults and allowed values
@@ -51,6 +52,14 @@ _DEFAULT_ENABLE_OAUTH = False
 # for the client live test and off again afterwards.
 _DEFAULT_ENABLE_IMAGE_PROBE = False
 
+# Phase-7 image attachments (concept docs/concepts/phase-7-image-attachments.md).
+# Off by default; with it off the tool surface is unchanged and Pillow is
+# never imported. The public base URL builds the one-time upload/download
+# links; it is deliberately separate from the OAuth base URL (no fallback),
+# because the static-bearer path never loads the OAuth configuration.
+_DEFAULT_ENABLE_ATTACHMENTS = False
+_DEFAULT_ATTACHMENTS_DIR = Path("./data/attachments")
+
 _VALID_TRANSPORTS: frozenset[str] = frozenset({"stdio", "http"})
 _VALID_LOG_LEVELS: frozenset[str] = frozenset(
     {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
@@ -69,6 +78,12 @@ ENV_RATE_LIMIT_PER_TOKEN = "BRAMBLE_RATE_LIMIT_PER_TOKEN"
 ENV_RATE_LIMIT_PER_IP = "BRAMBLE_RATE_LIMIT_PER_IP"
 ENV_ENABLE_OAUTH = "BRAMBLE_ENABLE_OAUTH"
 ENV_ENABLE_IMAGE_PROBE = "BRAMBLE_ENABLE_IMAGE_PROBE"
+ENV_ENABLE_ATTACHMENTS = "BRAMBLE_ENABLE_ATTACHMENTS"
+ENV_ATTACHMENTS_DIR = "BRAMBLE_ATTACHMENTS_DIR"
+ENV_ATTACHMENTS_PUBLIC_BASE_URL = "BRAMBLE_ATTACHMENTS_PUBLIC_BASE_URL"
+
+# Hosts for which a plain-http base URL is acceptable (local development).
+_LOCAL_HTTP_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "[::1]"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +127,16 @@ class ServerConfig:
     enable_image_probe:
         Phase-7.0 spike switch. ``True`` registers the diagnostic
         ``journal_image_probe`` tool (needs Pillow). Default ``False``.
+    enable_attachments:
+        Phase-7 switch for image attachments (upload link, retrieval tool,
+        HTTP routes). Default ``False``. Only effective on the ``http``
+        transport; ``__main__`` keeps it off on ``stdio`` with a warning.
+    attachments_dir:
+        Directory of the stored PNG files.
+    attachments_public_base_url:
+        External ``https://`` base URL used to build one-time links. Required
+        when ``enable_attachments`` is on for the ``http`` transport; the
+        server refuses to start without it.
     """
 
     db_path: Path
@@ -124,6 +149,9 @@ class ServerConfig:
     rate_limit_per_ip: int = _DEFAULT_RATE_LIMIT_PER_IP
     enable_oauth: bool = _DEFAULT_ENABLE_OAUTH
     enable_image_probe: bool = _DEFAULT_ENABLE_IMAGE_PROBE
+    enable_attachments: bool = _DEFAULT_ENABLE_ATTACHMENTS
+    attachments_dir: Path = _DEFAULT_ATTACHMENTS_DIR
+    attachments_public_base_url: str | None = None
 
     def __post_init__(self) -> None:
         self._validate_db_path()
@@ -135,6 +163,7 @@ class ServerConfig:
         self._validate_rate_limits()
         self._validate_enable_oauth()
         self._validate_enable_image_probe()
+        self._validate_attachments()
 
     # ------------------------------------------------------------------
     # Validation helpers
@@ -196,6 +225,25 @@ class ServerConfig:
     def _validate_enable_image_probe(self) -> None:
         if not isinstance(self.enable_image_probe, bool):
             raise TypeError("enable_image_probe must be a bool")
+
+    def _validate_attachments(self) -> None:
+        if not isinstance(self.enable_attachments, bool):
+            raise TypeError("enable_attachments must be a bool")
+        if not isinstance(self.attachments_dir, Path):
+            raise TypeError("attachments_dir must be a pathlib.Path")
+        url = self.attachments_public_base_url
+        if url is not None:
+            if not isinstance(url, str):
+                raise TypeError("attachments_public_base_url must be a string")
+            normalized = _validate_public_base_url(url)
+            # frozen dataclass: normalise (strip trailing slash) in place.
+            object.__setattr__(self, "attachments_public_base_url", normalized)
+        if self.enable_attachments and self.transport == "http" and url is None:
+            raise ValueError(
+                f"{ENV_ENABLE_ATTACHMENTS} is on but "
+                f"{ENV_ATTACHMENTS_PUBLIC_BASE_URL} is not set; the one-time "
+                "upload links need the external base URL"
+            )
 
     # ------------------------------------------------------------------
     # Factory
@@ -274,6 +322,21 @@ class ServerConfig:
             default=_DEFAULT_ENABLE_IMAGE_PROBE,
             field_name="enable_image_probe",
         )
+        enable_attachments = _resolve_bool(
+            cli=ns.enable_attachments,
+            env_value=environ.get(ENV_ENABLE_ATTACHMENTS),
+            default=_DEFAULT_ENABLE_ATTACHMENTS,
+            field_name="enable_attachments",
+        )
+        attachments_dir = _resolve_path(
+            cli=ns.attachments_dir,
+            env_value=environ.get(ENV_ATTACHMENTS_DIR),
+            default=_DEFAULT_ATTACHMENTS_DIR,
+        )
+        attachments_public_base_url = _resolve_optional_str(
+            cli=ns.attachments_public_base_url,
+            env_value=environ.get(ENV_ATTACHMENTS_PUBLIC_BASE_URL),
+        )
 
         return cls(
             db_path=db_path,
@@ -286,6 +349,9 @@ class ServerConfig:
             rate_limit_per_ip=rate_limit_per_ip,
             enable_oauth=enable_oauth,
             enable_image_probe=enable_image_probe,
+            enable_attachments=enable_attachments,
+            attachments_dir=attachments_dir,
+            attachments_public_base_url=attachments_public_base_url,
         )
 
 
@@ -372,7 +438,60 @@ def _build_parser() -> argparse.ArgumentParser:
             f"(env: {ENV_ENABLE_IMAGE_PROBE})."
         ),
     )
+    parser.add_argument(
+        "--enable-attachments",
+        dest="enable_attachments",
+        action="store_const",
+        const=True,
+        default=None,
+        help=(
+            "Enable Phase-7 image attachments on the http transport "
+            f"(env: {ENV_ENABLE_ATTACHMENTS})."
+        ),
+    )
+    parser.add_argument(
+        "--attachments-dir",
+        dest="attachments_dir",
+        help=f"Directory for stored attachment PNGs (env: {ENV_ATTACHMENTS_DIR}).",
+    )
+    parser.add_argument(
+        "--attachments-public-base-url",
+        dest="attachments_public_base_url",
+        help=(
+            "External https base URL for one-time attachment links "
+            f"(env: {ENV_ATTACHMENTS_PUBLIC_BASE_URL})."
+        ),
+    )
     return parser
+
+
+def _validate_public_base_url(url: str) -> str:
+    """Require ``https://host`` (``http`` only for localhost); strip a slash."""
+
+    value = url.strip().rstrip("/")
+    parts = urlsplit(value)
+    if not parts.netloc or parts.query or parts.fragment:
+        raise ValueError(
+            f"{ENV_ATTACHMENTS_PUBLIC_BASE_URL} must be an absolute URL such as "
+            "https://journal.example.com"
+        )
+    if parts.scheme == "https":
+        return value
+    if parts.scheme == "http" and (parts.hostname or "") in {
+        h.strip("[]") for h in _LOCAL_HTTP_HOSTS
+    }:
+        return value
+    raise ValueError(
+        f"{ENV_ATTACHMENTS_PUBLIC_BASE_URL} must use https (http only for localhost)"
+    )
+
+
+def _resolve_optional_str(*, cli: str | None, env_value: str | None) -> str | None:
+    if cli is not None:
+        return cli
+    if env_value is not None and env_value.strip():
+        return env_value
+    return None
 
 
 def _resolve_path(*, cli: str | None, env_value: str | None, default: Path) -> Path:

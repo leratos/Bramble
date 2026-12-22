@@ -183,6 +183,38 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         VALUES ('delete', old.id, old.content, old.title);
     END
     """,
+    # Phase 7: image attachments. Created unconditionally (independent of the
+    # feature flag) so the schema is stable; it stays empty while the flag is
+    # off. Rows are written only by AttachmentStore (attachment_store.py).
+    """
+    CREATE TABLE IF NOT EXISTS journal_attachments (
+        id                    TEXT PRIMARY KEY,
+        project               TEXT NOT NULL,
+        entry_id              INTEGER REFERENCES journal_entries(id),
+        sha256                TEXT NOT NULL,
+        stored_bytes          INTEGER NOT NULL,
+        width                 INTEGER NOT NULL,
+        height                INTEGER NOT NULL,
+        mode                  TEXT NOT NULL,
+        upload_mime           TEXT NOT NULL,
+        color_profile_dropped INTEGER NOT NULL DEFAULT 0,
+        description           TEXT NOT NULL,
+        role                  TEXT NOT NULL CHECK (
+            role IN ('reference', 'expected', 'actual', 'evidence')),
+        created_at            TEXT NOT NULL,
+        bound_at              TEXT,
+        deleted_at            TEXT,
+        deletion_entry_id     INTEGER REFERENCES journal_entries(id)
+    )
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_attachments_entry
+        ON journal_attachments(entry_id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_attachments_sha
+        ON journal_attachments(sha256)
+    """,
     """
     CREATE TRIGGER IF NOT EXISTS journal_entries_au
         AFTER UPDATE ON journal_entries

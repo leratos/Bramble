@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bramble — {{ "upload stored" if ok else "upload failed" }}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: system-ui, sans-serif; max-width: 30rem; margin: 3rem auto;
+           padding: 0 1rem; line-height: 1.5; }
+    h1 { font-size: 1.25rem; }
+    .error { color: #b00020; font-weight: 600; }
+    ul { padding-left: 1.2rem; }
+    li { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <h1>{{ "Done" if ok else "Not stored" }}</h1>
+  <p{% if not ok %} class="error"{% endif %}>{{ message }}</p>
+  {% if details %}
+  <ul>
+    {% for line in details %}<li>{{ line }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if ok %}<p>You can close this page and tell the assistant that the upload is done.</p>{% endif %}
+</body>
+</html>

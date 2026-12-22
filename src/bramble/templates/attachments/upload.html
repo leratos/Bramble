@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bramble — upload an image</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font-family: system-ui, sans-serif; max-width: 30rem; margin: 3rem auto;
+           padding: 0 1rem; line-height: 1.5; }
+    h1 { font-size: 1.25rem; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; }
+    dt { font-weight: 600; }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    input[type=file] { margin-top: 1.5rem; width: 100%; }
+    button { margin-top: 1.5rem; padding: 0.6rem 1.2rem; font-weight: 600; cursor: pointer; }
+    .hint { color: #666; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <h1>Upload an image to the Bramble journal</h1>
+  <dl>
+    <dt>Project</dt><dd>{{ project }}</dd>
+    <dt>Role</dt><dd>{{ role }}</dd>
+    <dt>Description</dt><dd>{{ description }}</dd>
+  </dl>
+  <form method="post" enctype="multipart/form-data">
+    <input type="file" name="file" accept="image/png,image/jpeg" required>
+    <button type="submit">Upload</button>
+  </form>
+  <p class="hint">
+    PNG or JPEG, at most {{ "%g"|format(max_mb) }} MB. The link works for one
+    successful upload and expires {{ ttl_minutes }} minutes after it was created.
+    The image is stored as a pixel-exact PNG; metadata (EXIF, GPS, colour
+    profile) is removed. Do not upload screenshots that show secrets or tokens.
+  </p>
+</body>
+</html>

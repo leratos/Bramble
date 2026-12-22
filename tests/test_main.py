@@ -9,6 +9,7 @@ stdio/HTTP server, which would block forever.
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -16,11 +17,15 @@ from pathlib import Path
 import pytest
 
 from bramble import __main__ as cli
+from bramble.access_log_redactor import AccessLogRedactor
 from bramble.admin_auth import hash_admin_password
 from bramble.journal_db import JournalDB
 from bramble.journal_mcp_server import JournalMCPServer
 from bramble.server_config import (
+    ENV_ATTACHMENTS_DIR,
+    ENV_ATTACHMENTS_PUBLIC_BASE_URL,
     ENV_DB_PATH,
+    ENV_ENABLE_ATTACHMENTS,
     ENV_ENABLE_IMAGE_PROBE,
     ENV_HOST,
     ENV_LOG_LEVEL,
@@ -45,6 +50,9 @@ def _clear_bramble_env(monkeypatch: pytest.MonkeyPatch) -> None:
         ENV_RATE_LIMIT_PER_TOKEN,
         ENV_RATE_LIMIT_PER_IP,
         ENV_ENABLE_IMAGE_PROBE,
+        ENV_ENABLE_ATTACHMENTS,
+        ENV_ATTACHMENTS_DIR,
+        ENV_ATTACHMENTS_PUBLIC_BASE_URL,
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -289,6 +297,142 @@ class TestMainWiring:
         monkeypatch.setattr(JournalMCPServer, "run", fake_run)
         cli.main()
         assert built == {"oauth": oauth, "probe": True}
+
+    @pytest.mark.parametrize("oauth", [False, True])
+    def test_http_paths_pass_attachment_settings(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        oauth: bool,
+    ) -> None:
+        # Phase 7.1: the flag, directory and base URL reach the server in BOTH
+        # http paths (static and OAuth), and the access-log redactor is
+        # installed before serving.
+        _clear_bramble_env(monkeypatch)
+        tokens_file = _write_tokens_file(tmp_path)
+        if oauth:
+            owner_secret = tmp_path / "oauth-owner.json"
+            owner_secret.write_text(
+                json.dumps(
+                    {"username": "owner", "password_hash": hash_admin_password("pw")}
+                ),
+                encoding="utf-8",
+            )
+            monkeypatch.setenv("BRAMBLE_ENABLE_OAUTH", "true")
+            monkeypatch.setenv("BRAMBLE_OAUTH_PUBLIC_BASE_URL", "https://journal.test")
+            monkeypatch.setenv("BRAMBLE_OAUTH_OWNER_SECRET_FILE", str(owner_secret))
+            monkeypatch.setenv("BRAMBLE_OAUTH_DB_PATH", str(tmp_path / "oauth.db"))
+        else:
+            monkeypatch.delenv("BRAMBLE_ENABLE_OAUTH", raising=False)
+        monkeypatch.setenv(ENV_ENABLE_ATTACHMENTS, "true")
+        monkeypatch.setenv(ENV_ATTACHMENTS_DIR, str(tmp_path / "att"))
+        monkeypatch.setenv(ENV_ATTACHMENTS_PUBLIC_BASE_URL, "https://journal.test/")
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "bramble-server",
+                "--db",
+                str(tmp_path / "bramble.db"),
+                "--transport",
+                "http",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9100",
+                "--tokens-file",
+                str(tokens_file),
+            ],
+        )
+        built: dict = {}
+
+        def fake_run(self: JournalMCPServer, **kwargs: object) -> None:
+            built["oauth"] = self._auth_provider is not None
+            built["attachments"] = self._enable_attachments
+            built["dir"] = self._attachments_dir
+            built["url"] = self._attachments_public_base_url
+
+        monkeypatch.setattr(JournalMCPServer, "run", fake_run)
+        cli.main()
+        assert built == {
+            "oauth": oauth,
+            "attachments": True,
+            "dir": tmp_path / "att",
+            "url": "https://journal.test",
+        }
+        assert any(
+            isinstance(f, AccessLogRedactor)
+            for f in logging.getLogger("uvicorn.access").filters
+        )
+
+    def test_http_flag_off_registers_no_attachments(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _clear_bramble_env(monkeypatch)
+        tokens_file = _write_tokens_file(tmp_path)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "bramble-server",
+                "--db",
+                str(tmp_path / "bramble.db"),
+                "--transport",
+                "http",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9100",
+                "--tokens-file",
+                str(tokens_file),
+            ],
+        )
+        built: dict = {}
+
+        def fake_run(self: JournalMCPServer, **kwargs: object) -> None:
+            built["attachments"] = self._enable_attachments
+
+        monkeypatch.setattr(JournalMCPServer, "run", fake_run)
+        cli.main()
+        assert built == {"attachments": False}
+
+    def test_stdio_ignores_attachment_flag_with_warning(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        # Decision #1876: on stdio the feature stays off (no routes there),
+        # with a warning instead of a refused start.
+        _clear_bramble_env(monkeypatch)
+        monkeypatch.setenv(ENV_ENABLE_ATTACHMENTS, "true")
+        monkeypatch.setattr(
+            sys, "argv", ["bramble-server", "--db", str(tmp_path / "bramble.db")]
+        )
+        built: dict = {}
+
+        def fake_run(self: JournalMCPServer, **kwargs: object) -> None:
+            built["attachments"] = self._enable_attachments
+            built["transport"] = kwargs["transport"]
+
+        monkeypatch.setattr(JournalMCPServer, "run", fake_run)
+        with caplog.at_level(logging.WARNING):
+            cli.main()
+        assert built == {"attachments": False, "transport": "stdio"}
+        assert any("ignored on the stdio transport" in r.getMessage() for r in caplog.records)
+
+    def test_http_flag_without_base_url_refuses_to_start(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _clear_bramble_env(monkeypatch)
+        monkeypatch.setenv(ENV_ENABLE_ATTACHMENTS, "true")
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["bramble-server", "--db", str(tmp_path / "bramble.db"), "--transport", "http"],
+        )
+        with pytest.raises(ValueError, match=ENV_ATTACHMENTS_PUBLIC_BASE_URL):
+            cli.main()
 
     def test_env_var_path_is_honoured(
         self,

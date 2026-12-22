@@ -28,9 +28,16 @@ dependencies = [
     "uvicorn>=0.30,<1",
     "argon2-cffi>=23,<26",
     "python-json-logger>=4,<5",
-    # Phase 7.0: synthetic PNG test card for journal_image_probe. >=10.1 for
-    # the bundled scalable default font (no system fonts on the server).
+    # Phase 7: pixel-exact image attachments (decode, verify, re-encode) and
+    # the 7.0 probe card. >=10.1 for the bundled scalable default font. Only
+    # imported when an image feature flag is on. The pixel-exactness tests
+    # run against Pillow 13.0.0; re-run tests/test_image_normalizer.py
+    # after a Pillow upgrade.
     "pillow>=10.1",
+    # Phase 7.1: multipart form parsing for the attachment upload route
+    # (Starlette needs it). Previously only a transitive dependency of mcp;
+    # >=0.0.18 for the CVE-2024-53981 fix.
+    "python-multipart>=0.0.18,<1",
 ]
 
 [project.optional-dependencies]
@@ -53,7 +60,12 @@ Issues = "https://github.com/leratos/Bramble/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-bramble = ["templates/admin/*.html", "templates/oauth/*.html", "static/admin/*.css"]
+bramble = [
+    "templates/admin/*.html",
+    "templates/oauth/*.html",
+    "templates/attachments/*.html",
+    "static/admin/*.css",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
