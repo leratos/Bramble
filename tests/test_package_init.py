@@ -120,7 +120,8 @@ class TestPackageImportSurface:
             JournalMCPServer(db)
             leaked = [
                 m for m in sys.modules
-                if m == "PIL" or m.startswith("PIL.") or "image_probe" in m
+                if m == "PIL" or m.startswith("PIL.")
+                or "image_probe" in m or m.startswith("bramble.probe_")
             ]
             assert not leaked, leaked
             print("ok")

@@ -35,7 +35,8 @@ from typing import Literal, get_args
 from fastmcp.tools.tool import ToolResult
 from mcp.types import ImageContent
 
-from bramble.image_probe_card import CardSize, ImageProbeCard, ProbeAnswer
+from bramble.image_probe_card import CardSize, ImageProbeCard
+from bramble.probe_answer import ProbeAnswer
 
 logger = logging.getLogger("bramble.image_probe")
 

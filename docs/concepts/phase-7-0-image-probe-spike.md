@@ -130,7 +130,8 @@ Tool-Fehlermeldung (Wortlaut notieren).
   `restart`. Das Tool verschwindet aus der Tool-Liste, Pillow wird nicht mehr
   geladen.
 - Entfernen (spätestens mit Phase 7): `src/bramble/image_probe_card.py`,
-  `src/bramble/image_probe_tool.py`, deren Tests,
+  `src/bramble/image_probe_tool.py`, die Value-Klassen `probe_shape.py`,
+  `probe_answer.py`, `probe_card.py`, `probe_card_spec.py`, deren Tests,
   `JournalMCPServer._register_image_probe` samt `_ProbeVariant`/
   `_probe_principal`, das Konfigurationsfeld `enable_image_probe` und die
   Unit-Zeile. Pillow bleibt, falls Phase 7 es zum Neukodieren der Uploads nutzt.

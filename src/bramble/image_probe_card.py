@@ -23,10 +23,14 @@ import io
 import math
 import random
 import secrets
-from dataclasses import dataclass
 from typing import Literal
 
 from PIL import Image, ImageDraw, ImageFont
+
+from bramble.probe_answer import ProbeAnswer
+from bramble.probe_card import ProbeCard
+from bramble.probe_card_spec import ProbeCardSpec
+from bramble.probe_shape import ProbeShape
 
 CardSize = Literal["plain", "medium", "large"]
 
@@ -57,52 +61,13 @@ _FIELD_COLOR = (200, 200, 200)
 _OUTLINE_COLOR = (0, 0, 0)
 
 
-@dataclass(frozen=True, slots=True)
-class _CardSpec:
-    width: int
-    height: int
-    # Number of distinct values per RGB channel in the field noise; 1 = no
-    # noise. Entropy per channel is log2(levels), so this (together with the
-    # field area) fixes the PNG size. Calibrated empirically, see tests.
-    noise_levels: int
-
-
 # Long edge stays below 1568 px so Claude clients do not downscale the card
 # on their own (Phase-7.0 decision F4, #1850).
-_SPECS: dict[str, _CardSpec] = {
-    "plain": _CardSpec(width=800, height=450, noise_levels=1),
-    "medium": _CardSpec(width=1000, height=640, noise_levels=8),
-    "large": _CardSpec(width=1400, height=900, noise_levels=14),
+_SPECS: dict[str, ProbeCardSpec] = {
+    "plain": ProbeCardSpec(width=800, height=450, noise_levels=1),
+    "medium": ProbeCardSpec(width=1000, height=640, noise_levels=8),
+    "large": ProbeCardSpec(width=1400, height=900, noise_levels=14),
 }
-
-
-@dataclass(frozen=True, slots=True)
-class ProbeShape:
-    """One shape on the card: kind, colour name and position name."""
-
-    kind: str
-    color: str
-    position: str
-
-
-@dataclass(frozen=True, slots=True)
-class ProbeAnswer:
-    """The solution of one card. Only ever logged, never sent to a client."""
-
-    probe_id: str
-    code: str
-    shapes: tuple[ProbeShape, ...]
-    size_bytes: int
-    width: int
-    height: int
-
-
-@dataclass(frozen=True, slots=True)
-class ProbeCard:
-    """A rendered card: PNG bytes plus its solution."""
-
-    png: bytes
-    answer: ProbeAnswer
 
 
 class ImageProbeCard:
@@ -150,7 +115,7 @@ class ImageProbeCard:
     # Drawing
     # ------------------------------------------------------------------
     def _draw(
-        self, spec: _CardSpec, code: str, shapes: tuple[ProbeShape, ...]
+        self, spec: ProbeCardSpec, code: str, shapes: tuple[ProbeShape, ...]
     ) -> Image.Image:
         width, height = spec.width, spec.height
         band_h = round(height * 0.27)
