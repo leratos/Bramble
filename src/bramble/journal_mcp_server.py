@@ -24,7 +24,7 @@ import asyncio
 import contextvars
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -513,6 +513,28 @@ class _PrincipalRateLimitMiddleware(Middleware):
         return project
 
 
+# Variants of the Phase-7.0 journal_image_probe tool. Mirrors
+# bramble.image_probe_tool.ProbeVariant; duplicated here (and kept in sync by
+# a test) because tool annotations are resolved at module level, and
+# importing the probe module eagerly would load Pillow.
+_ProbeVariant = Literal["plain", "structured", "medium", "large"]
+
+
+def _probe_principal() -> str | None:
+    """Return the calling principal's id for the image-probe log line.
+
+    OAuth / MultiAuth: the access token's ``client_id``. Legacy static http
+    path: ``static:<project>`` from the bound project. stdio: ``None``.
+    """
+
+    token = get_access_token()
+    client_id = getattr(token, "client_id", None)
+    if client_id:
+        return str(client_id)
+    project = _token_project.get()
+    return f"{STATIC_CLIENT_PREFIX}{project}" if project else None
+
+
 class JournalMCPServer:
     """MCP-facing server that exposes :class:`JournalDB` operations.
 
@@ -539,6 +561,11 @@ class JournalMCPServer:
         :class:`_PrincipalRateLimitMiddleware` then enforces rate limits,
         the read-only gate and the project binding. Requires
         ``rate_limiter`` and is mutually exclusive with ``auth_validator``.
+    enable_image_probe:
+        Phase-7.0 spike switch (``BRAMBLE_ENABLE_IMAGE_PROBE``). When
+        ``True`` the read-only ``journal_image_probe`` tool is registered;
+        the default ``False`` leaves the tool surface unchanged and never
+        imports Pillow.
     """
 
     def __init__(
@@ -551,6 +578,7 @@ class JournalMCPServer:
         http_middleware: list[Any] | None = None,
         oauth_grant_store: Any = None,
         oauth_allow_write: bool = False,
+        enable_image_probe: bool = False,
     ) -> None:
         if not isinstance(db, JournalDB):
             raise TypeError("db must be a JournalDB instance")
@@ -578,6 +606,7 @@ class JournalMCPServer:
         self._http_middleware: list[Any] = list(http_middleware or [])
         self._oauth_grant_store = oauth_grant_store
         self._oauth_allow_write = oauth_allow_write
+        self._enable_image_probe = enable_image_probe
 
         app_kwargs: dict[str, Any] = {
             "name": "bramble",
@@ -985,6 +1014,36 @@ class JournalMCPServer:
             """
 
             return {"version": AGENT_GUIDE_VERSION, "guide": AGENT_GUIDE}
+
+        if self._enable_image_probe:
+            self._register_image_probe()
+
+    def _register_image_probe(self) -> None:
+        """Register the Phase-7.0 ``journal_image_probe`` spike tool.
+
+        Imported lazily so Pillow is only loaded when the feature flag is on.
+        ``output_schema=None`` stops FastMCP from deriving an output schema:
+        the plain variants must carry *only* an ``ImageContent`` block.
+        """
+
+        from bramble.image_probe_tool import ImageProbeTool
+
+        probe = ImageProbeTool()
+
+        @self._app.tool(output_schema=None)
+        @translate_errors
+        async def journal_image_probe(variant: _ProbeVariant = "plain") -> Any:
+            """Return a synthetic PNG test card as an MCP image (diagnostic).
+
+            Temporary Phase-7.0 probe: checks whether the calling client's
+            model can see images returned by an MCP tool. The card shows a
+            6-character code and three coloured shapes; describe what you see.
+            ``variant``: ``plain`` (image only), ``structured`` (image plus
+            structured content), ``medium`` (~0.7 MB) or ``large`` (~1.5 MB).
+            """
+
+            principal = _probe_principal()
+            return await asyncio.to_thread(probe.run, variant, principal=principal)
 
     # ------------------------------------------------------------------
     # Transport entry point

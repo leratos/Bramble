@@ -1416,7 +1416,8 @@ class TestClassifyResolveTargets:
 # ---------------------------------------------------------------------------
 class TestContext:
     def test_context_returns_curated_structure(self, db: JournalDB) -> None:
-        now = datetime(2026, 5, 29, 12, 0, tzinfo=UTC)
+        # Relative to the wall clock: context() reads a 30-day digest window.
+        now = datetime.now(UTC)
         db.append(
             JournalEntry(
                 project="bramble",
@@ -1528,7 +1529,8 @@ class TestContext:
         )
 
     def test_context_can_disable_cross_project_lookup(self, db: JournalDB) -> None:
-        now = datetime(2026, 5, 29, 12, 0, tzinfo=UTC)
+        # Relative to the wall clock: context() reads a 30-day digest window.
+        now = datetime.now(UTC)
         db.append(
             JournalEntry(
                 project="bramble",

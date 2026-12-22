@@ -46,6 +46,11 @@ _DEFAULT_RATE_LIMIT_PER_IP = 120
 # OAuth knobs live in :class:`bramble.oauth_config.OAuthConfig`.
 _DEFAULT_ENABLE_OAUTH = False
 
+# Phase-7.0 image-probe spike (#1848). Registers the read-only
+# ``journal_image_probe`` diagnostic tool. Off by default; switched on only
+# for the client live test and off again afterwards.
+_DEFAULT_ENABLE_IMAGE_PROBE = False
+
 _VALID_TRANSPORTS: frozenset[str] = frozenset({"stdio", "http"})
 _VALID_LOG_LEVELS: frozenset[str] = frozenset(
     {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
@@ -63,6 +68,7 @@ ENV_TOKENS_FILE = "BRAMBLE_TOKENS_FILE"
 ENV_RATE_LIMIT_PER_TOKEN = "BRAMBLE_RATE_LIMIT_PER_TOKEN"
 ENV_RATE_LIMIT_PER_IP = "BRAMBLE_RATE_LIMIT_PER_IP"
 ENV_ENABLE_OAUTH = "BRAMBLE_ENABLE_OAUTH"
+ENV_ENABLE_IMAGE_PROBE = "BRAMBLE_ENABLE_IMAGE_PROBE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +109,9 @@ class ServerConfig:
         wire the OAuth provider + static-token verifier. Only consulted
         for the ``http`` transport. The OAuth-specific knobs live in
         :class:`bramble.oauth_config.OAuthConfig`.
+    enable_image_probe:
+        Phase-7.0 spike switch. ``True`` registers the diagnostic
+        ``journal_image_probe`` tool (needs Pillow). Default ``False``.
     """
 
     db_path: Path
@@ -114,6 +123,7 @@ class ServerConfig:
     rate_limit_per_token: int = _DEFAULT_RATE_LIMIT_PER_TOKEN
     rate_limit_per_ip: int = _DEFAULT_RATE_LIMIT_PER_IP
     enable_oauth: bool = _DEFAULT_ENABLE_OAUTH
+    enable_image_probe: bool = _DEFAULT_ENABLE_IMAGE_PROBE
 
     def __post_init__(self) -> None:
         self._validate_db_path()
@@ -124,6 +134,7 @@ class ServerConfig:
         self._validate_tokens_file()
         self._validate_rate_limits()
         self._validate_enable_oauth()
+        self._validate_enable_image_probe()
 
     # ------------------------------------------------------------------
     # Validation helpers
@@ -181,6 +192,10 @@ class ServerConfig:
     def _validate_enable_oauth(self) -> None:
         if not isinstance(self.enable_oauth, bool):
             raise TypeError("enable_oauth must be a bool")
+
+    def _validate_enable_image_probe(self) -> None:
+        if not isinstance(self.enable_image_probe, bool):
+            raise TypeError("enable_image_probe must be a bool")
 
     # ------------------------------------------------------------------
     # Factory
@@ -253,6 +268,12 @@ class ServerConfig:
             default=_DEFAULT_ENABLE_OAUTH,
             field_name="enable_oauth",
         )
+        enable_image_probe = _resolve_bool(
+            cli=ns.enable_image_probe,
+            env_value=environ.get(ENV_ENABLE_IMAGE_PROBE),
+            default=_DEFAULT_ENABLE_IMAGE_PROBE,
+            field_name="enable_image_probe",
+        )
 
         return cls(
             db_path=db_path,
@@ -264,6 +285,7 @@ class ServerConfig:
             rate_limit_per_token=rate_limit_per_token,
             rate_limit_per_ip=rate_limit_per_ip,
             enable_oauth=enable_oauth,
+            enable_image_probe=enable_image_probe,
         )
 
 
@@ -337,6 +359,17 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Enable the self-hosted OAuth 2.1 Authorization Server on the "
             f"http transport (env: {ENV_ENABLE_OAUTH})."
+        ),
+    )
+    parser.add_argument(
+        "--enable-image-probe",
+        dest="enable_image_probe",
+        action="store_const",
+        const=True,
+        default=None,
+        help=(
+            "Register the Phase-7.0 diagnostic journal_image_probe tool "
+            f"(env: {ENV_ENABLE_IMAGE_PROBE})."
         ),
     )
     return parser

@@ -62,8 +62,11 @@ python3 -m venv .venv
 ```
 
 `pip install .` (nicht `-e`) installiert das Paket samt
-Laufzeit-Abhängigkeiten (`fastmcp`, `python-json-logger`) fest in die
-venv – passend zur schreibgeschützten Härtung der `systemd`-Unit.
+Laufzeit-Abhängigkeiten (`fastmcp`, `python-json-logger`, ab Phase 7.0 auch
+`pillow`) fest in die venv – passend zur schreibgeschützten Härtung der
+`systemd`-Unit. Kommt eine neue Laufzeit-Abhängigkeit hinzu (z. B. `pillow`
+mit Phase 7.0), muss `pip install .` nach dem Code-Update erneut laufen,
+sonst startet der Dienst bzw. das betroffene Feature nicht.
 
 Abschließend gehören alle Dateien dem Service-User:
 
