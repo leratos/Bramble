@@ -30,11 +30,11 @@ import struct
 import threading
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
 
 from PIL import Image, ImageOps
 
 from bramble.attachment_limits import AttachmentLimits
+from bramble.image_png_header import ImagePngHeader
 from bramble.image_rejected import ImageRejected
 from bramble.normalized_image import NormalizedImage
 
@@ -59,18 +59,6 @@ _DECODE_ERRORS: tuple[type[BaseException], ...] = (
 )
 
 Encoder = Callable[["Image.Image"], bytes]
-
-
-@dataclass(frozen=True, slots=True)
-class _PngHeader:
-    width: int
-    height: int
-    bit_depth: int
-    color_type: int
-    animated: bool
-    # Raw tRNS grey sample (colour type 0 only), read from the chunk itself:
-    # Pillow scales it for 1-bit images but not for 2/4-bit ones.
-    gray_trns: int | None
 
 
 def encode_png(image: Image.Image) -> bytes:
@@ -132,7 +120,7 @@ class ImageNormalizer:
     # ------------------------------------------------------------------
     # Raw-byte checks (before decoding)
     # ------------------------------------------------------------------
-    def _check_png_header(self, data: bytes) -> _PngHeader:
+    def _check_png_header(self, data: bytes) -> ImagePngHeader:
         header = _scan_png(data)
         if header.bit_depth == 16:
             # Pillow silently reads 16-bit RGB as 8 bit, so the stored pixels
@@ -158,7 +146,7 @@ class ImageNormalizer:
     # ------------------------------------------------------------------
     # Decoding and lossless conversion
     # ------------------------------------------------------------------
-    def _normalize_png(self, data: bytes, header: _PngHeader) -> NormalizedImage:
+    def _normalize_png(self, data: bytes, header: ImagePngHeader) -> NormalizedImage:
         image = _open(data, "PNG")
         if image.format != "PNG" or getattr(image, "n_frames", 1) != 1:
             raise ImageRejected("animated PNG (APNG) is not supported")
@@ -237,7 +225,7 @@ class ImageNormalizer:
 # ---------------------------------------------------------------------------
 # Module helpers
 # ---------------------------------------------------------------------------
-def _scan_png(data: bytes) -> _PngHeader:
+def _scan_png(data: bytes) -> ImagePngHeader:
     """Read IHDR and look for an APNG ``acTL`` chunk without decoding."""
 
     offset = len(PNG_MAGIC)
@@ -269,7 +257,7 @@ def _scan_png(data: bytes) -> _PngHeader:
             # acTL and tRNS must precede the first IDAT.
             break
         position += 12 + length
-    return _PngHeader(width, height, bit_depth, color_type, animated, gray_trns)
+    return ImagePngHeader(width, height, bit_depth, color_type, animated, gray_trns)
 
 
 def _open(data: bytes, expected: str) -> Image.Image:
@@ -290,7 +278,7 @@ def _has_color_info(image: Image.Image) -> bool:
     return any(image.info.get(key) is not None for key in _COLOR_INFO_KEYS)
 
 
-def _png_to_canonical(image: Image.Image, header: _PngHeader) -> Image.Image:
+def _png_to_canonical(image: Image.Image, header: ImagePngHeader) -> Image.Image:
     """Convert a decoded PNG losslessly to L, LA, RGB or RGBA."""
 
     mode = image.mode

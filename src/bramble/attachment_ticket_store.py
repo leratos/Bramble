@@ -19,21 +19,15 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 
 from bramble.attachment_ticket import AttachmentTicket, TicketKind
+from bramble.attachment_ticket_slot import AttachmentTicketSlot
 
 _TOKEN_BYTES = 32
 
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-@dataclass(slots=True)
-class _Slot:
-    ticket: AttachmentTicket
-    busy: bool = False
 
 
 class AttachmentTicketStore:
@@ -59,7 +53,7 @@ class AttachmentTicketStore:
             raise ValueError("ttl_seconds must be positive")
         self._ttl = ttl_seconds
         self._clock = clock
-        self._slots: dict[str, _Slot] = {}
+        self._slots: dict[str, AttachmentTicketSlot] = {}
         self._lock = threading.Lock()
 
     @property
@@ -140,10 +134,10 @@ class AttachmentTicketStore:
         token = secrets.token_urlsafe(_TOKEN_BYTES)
         with self._lock:
             self._prune()
-            self._slots[_hash(token)] = _Slot(ticket)
+            self._slots[_hash(token)] = AttachmentTicketSlot(ticket)
         return token
 
-    def _live_slot(self, token: str, kind: TicketKind) -> _Slot | None:
+    def _live_slot(self, token: str, kind: TicketKind) -> AttachmentTicketSlot | None:
         if not isinstance(token, str) or not token:
             return None
         self._prune()
