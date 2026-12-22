@@ -28,6 +28,9 @@ dependencies = [
     "uvicorn>=0.30,<1",
     "argon2-cffi>=23,<26",
     "python-json-logger>=4,<5",
+    # Phase 7.0: synthetic PNG test card for journal_image_probe. >=10.1 for
+    # the bundled scalable default font (no system fonts on the server).
+    "pillow>=10.1",
 ]
 
 [project.optional-dependencies]

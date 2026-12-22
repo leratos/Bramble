@@ -55,6 +55,13 @@ Environment=BRAMBLE_OAUTH_OWNER_SECRET_FILE=/opt/bramble/secrets/oauth-owner.jso
 # screen; reads stay cross-project. Enable only where write-from-web is wanted.
 Environment=BRAMBLE_OAUTH_ALLOW_WRITE=false
 
+# Phase 7.0 image-probe spike (journal bramble#1848): registers the temporary
+# diagnostic tool journal_image_probe (synthetic PNG test card, solution only
+# in the journal log). Set to true only for the client live test, then back to
+# false and `systemctl restart bramble`. See
+# docs/concepts/phase-7-0-image-probe-spike.md.
+Environment=BRAMBLE_ENABLE_IMAGE_PROBE=false
+
 # Confidential static client secret (the DCR fallback) and any other OAuth
 # secrets live here, never in the repo. The leading '-' makes the file
 # optional, so a DCR-only deployment needs none. Create it with

@@ -9,6 +9,7 @@ import pytest
 
 from bramble.server_config import (
     ENV_DB_PATH,
+    ENV_ENABLE_IMAGE_PROBE,
     ENV_ENABLE_OAUTH,
     ENV_HOST,
     ENV_LOG_LEVEL,
@@ -88,6 +89,15 @@ class TestServerConfigConstruction:
         # unchanged unless explicitly enabled.
         cfg = ServerConfig(**self._valid_kwargs())
         assert cfg.enable_oauth is False
+
+    def test_enable_image_probe_defaults_off(self) -> None:
+        cfg = ServerConfig(**self._valid_kwargs())
+        assert cfg.enable_image_probe is False
+
+    def test_enable_image_probe_rejects_non_bool(self) -> None:
+        kwargs = self._valid_kwargs() | {"enable_image_probe": "yes"}
+        with pytest.raises(TypeError, match="enable_image_probe"):
+            ServerConfig(**kwargs)
 
     def test_enable_oauth_rejects_non_bool(self) -> None:
         kwargs = self._valid_kwargs() | {"enable_oauth": "yes"}
@@ -234,6 +244,27 @@ class TestFromSources:
     def test_enable_oauth_env_falsy(self, falsy: str) -> None:
         cfg = ServerConfig.from_sources(argv=[], env={ENV_ENABLE_OAUTH: falsy})
         assert cfg.enable_oauth is False
+
+    def test_enable_image_probe_defaults_off_from_sources(self) -> None:
+        cfg = ServerConfig.from_sources(argv=[], env={})
+        assert cfg.enable_image_probe is False
+
+    @pytest.mark.parametrize("truthy", ["1", "true", "on"])
+    def test_enable_image_probe_env_truthy(self, truthy: str) -> None:
+        cfg = ServerConfig.from_sources(argv=[], env={ENV_ENABLE_IMAGE_PROBE: truthy})
+        assert cfg.enable_image_probe is True
+
+    def test_enable_image_probe_env_false(self) -> None:
+        cfg = ServerConfig.from_sources(argv=[], env={ENV_ENABLE_IMAGE_PROBE: "false"})
+        assert cfg.enable_image_probe is False
+
+    def test_enable_image_probe_cli_flag(self) -> None:
+        cfg = ServerConfig.from_sources(argv=["--enable-image-probe"], env={})
+        assert cfg.enable_image_probe is True
+
+    def test_enable_image_probe_env_invalid_raises(self) -> None:
+        with pytest.raises(ValueError, match="enable_image_probe"):
+            ServerConfig.from_sources(argv=[], env={ENV_ENABLE_IMAGE_PROBE: "maybe"})
 
     def test_enable_oauth_env_invalid_raises(self) -> None:
         with pytest.raises(ValueError, match="enable_oauth"):

@@ -106,6 +106,29 @@ class TestPackageImportSurface:
         assert result.returncode == 0, result.stderr
         assert "ok" in result.stdout
 
+    def test_journal_mcp_server_does_not_load_pillow(self) -> None:
+        # Phase 7.0: Pillow and the image-probe modules are only imported when
+        # the image-probe feature flag is on. Building a server with the flag
+        # off (the default) must not load them either.
+        result = _run(
+            """
+            import sys, tempfile, pathlib
+            from bramble.journal_db import JournalDB
+            from bramble.journal_mcp_server import JournalMCPServer
+            db = JournalDB(pathlib.Path(tempfile.mkdtemp()) / "x.db")
+            db.initialize()
+            JournalMCPServer(db)
+            leaked = [
+                m for m in sys.modules
+                if m == "PIL" or m.startswith("PIL.") or "image_probe" in m
+            ]
+            assert not leaked, leaked
+            print("ok")
+            """
+        )
+        assert result.returncode == 0, result.stderr
+        assert "ok" in result.stdout
+
     def test_journalmcpserver_listed_in_dir(self) -> None:
         # IDE discovery: dir(bramble) must include the lazy export.
         result = _run(

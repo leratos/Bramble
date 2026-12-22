@@ -162,6 +162,7 @@ Priority: CLI argument > environment variable > default.
 | `--rate-limit-per-token N` | `BRAMBLE_RATE_LIMIT_PER_TOKEN` | `60` |
 | `--rate-limit-per-ip N` | `BRAMBLE_RATE_LIMIT_PER_IP` | `120` |
 | `--enable-oauth` | `BRAMBLE_ENABLE_OAUTH` | `false` |
+| `--enable-image-probe` | `BRAMBLE_ENABLE_IMAGE_PROBE` | `false` |
 
 Logs are written as JSON to stderr (stdout is reserved for the MCP protocol
 on the stdio transport).
@@ -204,6 +205,16 @@ and `/authorize` `/oauth/login` `/oauth/consent` `/token` `/register` `/revoke`
 paths through to the backend (see `deploy/plesk-nginx-directives.conf`). Full
 design and the rollout/compliance gate are in
 [`docs/concepts/phase-6-oauth-authorization-server.md`](docs/concepts/phase-6-oauth-authorization-server.md).
+
+### Image probe (Phase 7.0 spike)
+
+`BRAMBLE_ENABLE_IMAGE_PROBE=true` registers the temporary diagnostic tool
+`journal_image_probe(variant)`, which returns a synthetic PNG test card as a
+native MCP image (`plain`, `structured`, `medium`, `large`). It is used once to
+check, per client, whether the model really sees MCP images; the solution is
+only written to the server log. Keep it **off** outside that test. Details,
+test protocol and results:
+[`docs/concepts/phase-7-0-image-probe-spike.md`](docs/concepts/phase-7-0-image-probe-spike.md).
 
 ### Admin UI
 

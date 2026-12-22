@@ -50,7 +50,7 @@ def main() -> None:
     )
 
     if config.transport == "stdio":
-        server = JournalMCPServer(db)
+        server = JournalMCPServer(db, enable_image_probe=config.enable_image_probe)
         server.run(transport="stdio")
     else:
         db.register_projects(load_token_map(config.tokens_file).keys())
@@ -73,12 +73,21 @@ def main() -> None:
                 http_middleware=http_middleware,
                 oauth_grant_store=grant_store,
                 oauth_allow_write=allow_write,
+                enable_image_probe=config.enable_image_probe,
             )
             logger.info("OAuth authorization server enabled for http transport")
         else:
             auth_validator = AuthValidator(config.tokens_file)
             server = JournalMCPServer(
-                db, auth_validator=auth_validator, rate_limiter=rate_limiter
+                db,
+                auth_validator=auth_validator,
+                rate_limiter=rate_limiter,
+                enable_image_probe=config.enable_image_probe,
+            )
+        if config.enable_image_probe:
+            logger.warning(
+                "image probe enabled: journal_image_probe is registered "
+                "(Phase-7.0 spike; switch BRAMBLE_ENABLE_IMAGE_PROBE off after testing)"
             )
         server.run(transport="http", host=config.host, port=config.port)
 
