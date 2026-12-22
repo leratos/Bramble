@@ -155,7 +155,8 @@ def test_admin_read_model_loads_links_and_backlinks(db: JournalDB) -> None:
 
 
 def test_project_context_returns_local_curated_context(db: JournalDB) -> None:
-    now = datetime(2026, 5, 27, 12, 0, tzinfo=UTC)
+    # Relative to the wall clock: context() reads a 30-day digest window.
+    now = datetime.now(UTC)
     db.append(
         JournalEntry(
             project="bramble",
