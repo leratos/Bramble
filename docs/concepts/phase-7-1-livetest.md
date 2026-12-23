@@ -6,7 +6,7 @@ Status: **bestanden, GO für 7.2** (2026-12-23, `#1900`; offene Nachtests: `#190
 Journal: Auftrag `bramble#1874`, Start `#1876`, Ergebnisse `#1899` und `#1900`.
 
 Der Test entscheidet über 7.2 (Go/No-go). **Nur synthetische Testbilder**,
-echte Bilder erst nach 7.4.
+echte Bilder erst nach der Freigabe (`docs/deployment.md`, Abschnitt 8d).
 
 ## Vorbereitung (Server)
 

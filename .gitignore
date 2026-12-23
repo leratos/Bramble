@@ -63,6 +63,9 @@ Thumbs.db
 *.sqlite
 *.sqlite3
 data/
+# Lokale Arbeitsdaten auf dem Server
+imports/
+.cache/
 # Secrets
 .env
 .env.local

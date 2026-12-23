@@ -374,6 +374,7 @@ denselben Login-und-Erlauben-Schritt im mobilen Browser.
 | Anmeldeseite lehnt ab | Falsches Owner-Passwort, oder Service nach Anlegen von `oauth-owner.json` nicht neu gestartet. |
 | Connect bricht nach „Erlauben“ ab | `BRAMBLE_OAUTH_PUBLIC_BASE_URL` muss exakt die öffentliche https-URL sein. |
 | Schreiben schlägt fehl | Ist `BRAMBLE_OAUTH_ALLOW_WRITE=true` gesetzt **und** hast du beim Consent ein Projekt eingetragen? Schreiben geht nur in genau dieses Projekt; in ein anderes wird abgelehnt. Ohne Projektwahl ist der Connector read-only. |
+| Connector geht nach einem Server-Restore nicht mehr | `oauth.db` wird bewusst nicht gesichert. Connector neu verbinden (Abschnitt 4.2) und das Schreibprojekt beim Consent erneut wählen. |
 | Wiederholte Fehl-Logins | Der Owner-Login ist rate-limited; kurz warten. Bei IP-Bann siehe Fail2Ban. |
 
 ---
@@ -385,7 +386,9 @@ Egal welcher Client – nach dem Verbinden kurz gegenprüfen:
 1. **Tool-Liste:** Alle zehn Bramble-Tools sind sichtbar
    (`journal_guide`, `journal_read`, `journal_append`, `journal_search`,
    `journal_search_all`, `journal_context`, `journal_digest`,
-   `journal_open_items`, `journal_resolve`, `journal_list_projects`).
+   `journal_open_items`, `journal_resolve`, `journal_list_projects`). Sind
+   Bild-Anhänge auf dem Server aktiv, kommen `journal_attachment_upload_link` und
+   `journal_attachment_get` dazu.
 2. **Lesen testen:** `journal_read(project="bramble", n=5)`.
 3. **Konventionen:** `journal_guide()` liefert die Arbeitsregeln.
 4. **Schreiben testen:** Erst als echten Eintrag, z. B.

@@ -337,9 +337,9 @@ journalctl -u bramble --since "10 min ago" | grep "/attachments/"
 #   erwartet: nur "/attachments/u/<redacted>" bzw. "/attachments/d/<redacted>"
 ```
 
-**Bis Phase 7.4 nur synthetische Testbilder** (Backup und Restore-Test fehlen
-noch; Borg sichert `/opt/bramble/data/attachments` bisher nicht). Nach dem
-Livetest das Flag wieder auf `false` setzen und neu starten. Rollback: Flag
+**Bis zur Freigabe (Abschnitt 8d) nur synthetische Testbilder** und das Flag nach
+jedem Test wieder auf `false`. Danach sind echte Bilder erlaubt, aber keine mit
+Secrets oder privaten Daten. Rollback: Flag
 aus; Tabelle und Dateien bleiben, Einträge bleiben lesbar. Ungebundene
 Uploads entfernt der Server nach 24 Stunden selbst, aber nur mit Flag an. Testprotokoll:
 [`docs/concepts/phase-7-1-livetest.md`](concepts/phase-7-1-livetest.md).
@@ -429,11 +429,10 @@ inkonsistent sein (Entscheidung J). Das bestehende Borg-Script bekommt
 daher einen **Pre-Backup-Schritt**, der einen konsistenten Snapshot
 zieht; Borg sichert dann den Snapshot, nicht die Live-Datei.
 
-Einmalig das Snapshot-Script ausführbar machen und ein Staging-
-Verzeichnis anlegen:
+Das Snapshot-Script ist seit Phase 7.4 im Repo ausführbar. Einmalig ein
+Staging-Verzeichnis anlegen:
 
 ```sh
-chmod 755 /opt/bramble/deploy/bramble-backup-snapshot.sh
 install -d -o bramble -g bramble -m 0750 /opt/bramble/backup-staging
 ```
 
@@ -451,18 +450,151 @@ statt `/opt/bramble/data/bramble.db`. Die WAL-Sidecars
 der `.backup`-Snapshot ist bereits ein vollständiger, in sich
 konsistenter Stand.
 
-Zusätzlich sollten die Secret-Dateien in das verschlüsselte
-Borg-Backup: `/opt/bramble/secrets/tokens.json` und
-`/opt/bramble/secrets/admin-ui.json`. Ohne `tokens.json` bleiben die
+**Bilder:** `/opt/bramble/data/attachments` gehört in dasselbe Archiv.
+Reihenfolge: **erst der DB-Snapshot, dann die Dateien.** So ergibt ein Upload
+dazwischen nur eine überzählige Datei. Umgekehrt stünde in der DB ein Bild,
+dessen Datei im Archiv fehlt. Wird dazwischen ein Bild gelöscht (Admin-UI oder
+Aufräumen nach 24 Stunden), fehlt seine Datei trotzdem; das Prüfskript meldet
+dann einen Fehler, obwohl das Backup in Ordnung ist.
+
+Zusätzlich gehören in das verschlüsselte Borg-Backup:
+
+| Pfad | Ohne ihn nach einem Restore |
+| --- | --- |
+| `secrets/tokens.json`, `secrets/admin-ui.json` | siehe unten |
+| `secrets/oauth-owner.json` | Server startet im OAuth-Modus nicht |
+| `secrets/oauth.env` (falls vorhanden) | statischer OAuth-Client fehlt |
+| `/etc/systemd/system/bramble.service.d/` und `bramble-admin.service.d/` (falls vorhanden) | Dienst läuft mit den Defaults der Unit, also z. B. ohne OAuth |
+
+`/opt/bramble/data/oauth.db` wird **bewusst nicht** gesichert: Sie enthält
+gültige Tokens im Klartext, und ein alter Stand könnte widerrufene Tokens und
+Schreib-Grants zurückbringen. Fehlt sie nach einem Restore, müssen alle
+OAuth-Connectoren neu verbunden und die Schreibprojekte beim Consent neu gewählt
+werden.
+
+Ohne `tokens.json` bleiben die
 Journal-Daten zwar restaurierbar, aber alle eingerichteten
 Connector-Tokens müssten nach einem Restore rotiert und in den Clients
 neu eingetragen werden. Ohne `admin-ui.json` muss das Admin-Passwort
 nach einem Restore neu gesetzt werden.
 
-Nach dem ersten Backup einen Restore-Test gegen den frisch erzeugten
-Archivstand machen. Wichtig: die Umleitung `>` muss in derselben
-Root-Shell laufen wie `borg extract`, sonst schreibt die Shell als
-normaler Benutzer nach `/tmp` und kann an Verzeichnisrechten scheitern.
+### Einbau in das aktuelle `/usr/local/bin/borg-backup.sh`
+
+Stand 2026-12-23 läuft auf dem Host ein zentrales Script für alle Dienste mit
+einem einzigen `borg create`. Es liegt bewusst nicht im Repo. Änderungen für
+Bramble:
+
+1. Im Konfigurationsblock `BRAMBLE_SNAPSHOT` und `BRAMBLE_TOKENS` ersetzen:
+
+```sh
+# Bramble (SQLite-Snapshot, Bilder, Secrets, Units)
+BRAMBLE_SNAPSHOT=""
+BRAMBLE_PATHS=(
+    /opt/bramble/data/attachments
+    /opt/bramble/secrets/tokens.json
+    /opt/bramble/secrets/admin-ui.json
+    /opt/bramble/secrets/oauth-owner.json
+    /etc/systemd/system/bramble.service
+    /etc/systemd/system/bramble-admin.service
+    /etc/fail2ban/filter.d/bramble.conf
+    /etc/fail2ban/jail.d/bramble.conf
+)
+BRAMBLE_OPTIONAL_PATHS=(
+    /opt/bramble/secrets/oauth.env
+    /etc/systemd/system/bramble.service.d
+    /etc/systemd/system/bramble-admin.service.d
+)
+```
+
+2. Den Archivnamen beim Start festlegen. Borgs Platzhalter `{now}` wird bei jedem
+   Aufruf neu berechnet; die Kontrolle in Schritt 5 fände das Archiv dann nicht:
+
+```sh
+ARCHIVE_NAME="server-$(date '+%Y-%m-%d_%H:%M')"
+```
+
+3. Den Snapshot als **letzten** Dump ziehen, direkt vor
+   `log "DB-Dumps abgeschlossen:"`:
+
+```sh
+log "SQLite Snapshot: bramble..."
+if BRAMBLE_SNAPSHOT=$(/opt/bramble/deploy/bramble-backup-snapshot.sh 2>>"$LOG_FILE"); then
+    BRAMBLE_PATHS=("$BRAMBLE_SNAPSHOT" "${BRAMBLE_PATHS[@]}")
+    log "Bramble Snapshot: ${BRAMBLE_SNAPSHOT}"
+else
+    log "FEHLER: Bramble Snapshot fehlgeschlagen – DB NICHT im Archiv"
+    notify_error "Bramble-SQLite-Snapshot fehlgeschlagen. Siehe ${LOG_FILE}"
+fi
+for f in "${BRAMBLE_OPTIONAL_PATHS[@]}"; do
+    if [[ -e "$f" ]]; then
+        BRAMBLE_PATHS+=("$f")
+    else
+        log "Bramble: optionaler Pfad nicht vorhanden: $f"
+    fi
+done
+```
+
+4. In `borg create` die bisherigen Bramble-Zeilen entfernen und als **ersten** Pfad
+   nach dem Archivnamen einsetzen. Borg liest die Pfade der Reihe nach; so liegt
+   zwischen Snapshot und Bildern wenig Zeit:
+
+```sh
+    "${BRAMBLE_PATHS[@]}"                               \
+```
+
+5. Nach `log "Backup erfolgreich erstellt"` prüfen, ob alles im Archiv liegt.
+   Fehlende Pfade sind für Borg nur eine Warnung:
+
+```sh
+BRAMBLE_ARCHIVED=$(borg list --short "${BORG_REPO}::${ARCHIVE_NAME}" \
+    "${BRAMBLE_PATHS[@]#/}" 2>>"$LOG_FILE" || true)
+BRAMBLE_MISSING=""
+for f in "${BRAMBLE_PATHS[@]}"; do
+    if ! grep -Fxq -- "${f#/}" <<< "$BRAMBLE_ARCHIVED"; then
+        log "FEHLER: Bramble-Pfad nicht im Archiv: $f"
+        BRAMBLE_MISSING+="\n$f"
+    fi
+done
+if [[ -n "$BRAMBLE_MISSING" ]]; then
+    notify_error "Diese Bramble-Pfade fehlen im Archiv ${ARCHIVE_NAME}:${BRAMBLE_MISSING}"
+fi
+```
+
+Arrays und `<<<` brauchen Bash (`#!/bin/bash`), nicht `sh`. Der Grund für das
+Array: In einer langen Liste mit `\` am Zeilenende beendet schon eine Leerzeile
+oder ein Leerzeichen nach dem `\` den Befehl. Alle weiteren Pfade fehlen dann im
+Archiv. Nach der Änderung `bash -n /usr/local/bin/borg-backup.sh` ausführen.
+
+Die Live-Datei `/opt/bramble/data/bramble.db` bleibt bewusst **nicht**
+in der Borg-Pfadliste. Auch `/opt/bramble/` als Ganzes sollte nicht
+gesichert werden, weil dadurch die virtuelle Umgebung unter
+`/opt/bramble/.venv/` unnötig ins Backup wandern würde.
+
+### 8a. Rollout Phase 7.4
+
+Auf dem Server ist `bramble-backup-snapshot.sh` lokal ausführbar gemacht worden.
+Das Repo bringt jetzt dieselbe Änderung mit, und `git pull` bricht deshalb ab.
+Die lokale Änderung vorher verwerfen:
+
+```sh
+cd /opt/bramble
+sudo -u bramble git status --short     # erwartet: nur diese Datei (und imports/, .cache/)
+sudo -u bramble git checkout -- deploy/bramble-backup-snapshot.sh
+sudo -u bramble git pull
+ls -l deploy/bramble-backup-snapshot.sh   # erwartet: -rwxr-xr-x
+sudo -u bramble /opt/bramble/.venv/bin/pip install .
+sudo systemctl restart bramble
+```
+
+An `bramble.service` haben sich nur Kommentare geändert, neu einspielen ist nicht
+nötig. Danach das Borg-Script wie oben anpassen, ein Backup laufen lassen und den
+Restore-Test machen.
+
+### 8b. Restore-Test (DB und Bilder)
+
+Holt DB und Bilder aus dem Archiv in ein eigenes Verzeichnis und prüft sie dort.
+Der laufende Betrieb bleibt unberührt. Zwischen Backup-Start und Backup-Ende kein
+Bild löschen, sonst meldet die Prüfung eine fehlende Datei.
 
 ```sh
 sudo bash -c '
@@ -473,70 +605,121 @@ export BORG_RSH="ssh -i /root/.ssh/hetzner_storage_box"
 export BORG_PASSPHRASE
 BORG_PASSPHRASE=$(cat /root/.borg-passphrase)
 
-rm -rf /tmp/bramble-restore-test
-mkdir -p /tmp/bramble-restore-test
+T=$(mktemp -d /tmp/bramble-restore-test.XXXXXX)
+cd "$T"
+borg extract "$BORG_REPO::<archive>" \
+    opt/bramble/backup-staging/bramble.db opt/bramble/data/attachments
+chown -R bramble:bramble "$T"
 
-borg extract --stdout "$BORG_REPO::<archive>" opt/bramble/backup-staging/bramble.db \
-    > /tmp/bramble-restore-test/bramble.db
+sudo -u bramble /opt/bramble/.venv/bin/python \
+    /opt/bramble/scripts/verify_attachments.py \
+    --db "$T/opt/bramble/backup-staging/bramble.db" \
+    --attachments-dir "$T/opt/bramble/data/attachments" \
+    && echo "Exit 0" || echo "Exit $?"
 
-sqlite3 /tmp/bramble-restore-test/bramble.db "PRAGMA integrity_check;"
-sqlite3 /tmp/bramble-restore-test/bramble.db \
-    "SELECT COUNT(*) FROM journal_entries;"
-sqlite3 /tmp/bramble-restore-test/bramble.db \
-    "SELECT COUNT(*) FROM journal_fts;"
-ls -lh /tmp/bramble-restore-test/bramble.db
+DB="$T/opt/bramble/backup-staging/bramble.db"
+sqlite3 "$DB" "PRAGMA integrity_check;"
+sqlite3 "$DB" "SELECT COUNT(*) FROM journal_entries;"
+sqlite3 "$DB" "SELECT COUNT(*) FROM journal_fts;"
+echo "Testverzeichnis: $T"
 '
 ```
 
-Erwartung: `integrity_check` gibt `ok` aus; die beiden Counts laufen
-ohne Fehler. Die Zahlen müssen nicht identisch sein, weil FTS5 intern
-mehrere Segment-/Indexzeilen verwaltet.
+Erwartung: Prüfskript mit Exit 0 und mindestens einem geprüften Bild,
+`integrity_check` gibt `ok` aus, die Counts laufen ohne Fehler (sie müssen nicht
+gleich sein). Warnungen über Dateien ohne Zeile sind nach einem Upload während des
+Backups normal. Danach das ausgegebene Testverzeichnis löschen: Es enthält das
+ganze Journal.
 
-Verifizierter Lauf am 2026-05-26 gegen
-`server-2026-05-26_20:39`: `integrity_check` → `ok`,
-`journal_entries` → `2`, `journal_fts` → `2`,
-Snapshot-Größe `32K`.
+Bisher verifiziert ist nur die DB ohne Bilder (2026-05-26,
+`server-2026-05-26_20:39`).
 
-### Einbau in das aktuelle `/usr/local/bin/borg-backup.sh`
+### 8c. Restore im Ernstfall (DB plus Bilder)
 
-Stand 2026-05-26 läuft auf dem Host ein zentrales Script mit
-`DUMP_DIR="/var/backups/db-dumps"` und einem einzigen `borg create`.
-Für genau dieses Script:
+Ein Restore holt Bilder zurück, die **nach** dem Backup gelöscht wurden, und der
+zugehörige Lösch-Eintrag fehlt. Der MCP-Server startet deshalb erst, wenn diese
+Löschungen wiederholt sind.
 
-1. Im Konfigurationsblock nach den Synapse-Variablen ergänzen:
+1. Dienste stoppen und den alten Stand **komplett** beiseitelegen, samt `-wal` und
+   `-shm`. Ein altes WAL neben der neuen DB kann sie beschädigen.
 
-```sh
-# Bramble (SQLite WAL)
-BRAMBLE_SNAPSHOT=""
-BRAMBLE_TOKENS="/opt/bramble/secrets/tokens.json"
-BRAMBLE_ADMIN_SECRET="/opt/bramble/secrets/admin-ui.json"
-```
+   ```sh
+   systemctl stop bramble bramble-admin
+   install -d -m 0700 /root/bramble-alt
+   mv /opt/bramble/data/bramble.db* /opt/bramble/data/attachments /root/bramble-alt/
+   ```
 
-1. Nach dem Synapse-PostgreSQL-Dump und vor
-   `log "DB-Dumps abgeschlossen:"` ergänzen:
+2. Aus dem Archiv holen wie in 8b und einspielen (`$T` = Zielverzeichnis des
+   Extrakts):
 
-```sh
-log "SQLite Snapshot: bramble..."
-BRAMBLE_SNAPSHOT=$(/opt/bramble/deploy/bramble-backup-snapshot.sh)
-log "Bramble Snapshot: ${BRAMBLE_SNAPSHOT}"
-```
+   ```sh
+   install -o bramble -g bramble -m 0640 \
+       "$T/opt/bramble/backup-staging/bramble.db" /opt/bramble/data/bramble.db
+   cp -a "$T/opt/bramble/data/attachments" /opt/bramble/data/attachments
+   chown -R bramble:bramble /opt/bramble/data/attachments
+   ```
 
-1. Im `borg create`-Pfadblock ergänzen:
+   Auf einem neuen Host zusätzlich Secrets (Modus 0600, Besitzer `bramble`),
+   Units und Drop-ins zurückspielen, dann `systemctl daemon-reload`.
 
-```sh
-    "$BRAMBLE_SNAPSHOT"                                \
-    "$BRAMBLE_TOKENS"                                  \
-    "$BRAMBLE_ADMIN_SECRET"                            \
-    /etc/systemd/system/bramble.service                \
-    /etc/systemd/system/bramble-admin.service          \
-    /etc/fail2ban/filter.d/bramble.conf                \
-    /etc/fail2ban/jail.d/bramble.conf                  \
-```
+3. Spätere Löschungen ermitteln. Zeiten stehen in UTC (03:00 Uhr in Deutschland
+   ist 01:00 oder 02:00 UTC); im Zweifel früher ansetzen.
 
-Die Live-Datei `/opt/bramble/data/bramble.db` bleibt bewusst **nicht**
-in der Borg-Pfadliste. Auch `/opt/bramble/` als Ganzes sollte nicht
-gesichert werden, weil dadurch die virtuelle Umgebung unter
-`/opt/bramble/.venv/` unnötig ins Backup wandern würde.
+   ```sh
+   sqlite3 /root/bramble-alt/bramble.db "
+       SELECT timestamp, target, json_extract(details_json, '$.reason')
+       FROM admin_audit_events
+       WHERE action = 'attachment.delete' AND result = 'success'
+         AND timestamp >= '<Backup-Zeitpunkt, z. B. 2026-12-23T02:00>'
+       ORDER BY id"
+   ```
+
+   Ist die alte DB nicht mehr lesbar, nennt das Log der Admin-UI wenigstens die
+   IDs, solange der Host noch da ist:
+
+   ```sh
+   journalctl -u bramble-admin --since "<Backup-Zeitpunkt>" | grep "attachment deleted id="
+   ```
+
+   Fehlt beides, sind die Löschungen nicht rekonstruierbar. Dann die Bilder in der
+   Admin-UI je Projekt durchsehen.
+
+4. Nur die Admin-UI starten (`systemctl start bramble-admin`) und jede gefundene ID
+   unter `/attachments/<id>/delete` erneut löschen. „Nicht gefunden“ heißt: Das Bild
+   kam erst nach dem Snapshot in die DB. Seine Datei kann trotzdem im Archiv sein und
+   erscheint in Schritt 5 als Datei ohne Zeile.
+
+5. Prüfen und Dateien ohne Zeile von Hand entfernen:
+
+   ```sh
+   sudo -u bramble /opt/bramble/.venv/bin/python \
+       /opt/bramble/scripts/verify_attachments.py --strict \
+       --db /opt/bramble/data/bramble.db \
+       --attachments-dir /opt/bramble/data/attachments
+   ```
+
+6. `systemctl start bramble`. Fehlt `oauth.db`, die Connectoren neu verbinden und
+   die Schreibprojekte neu wählen.
+
+7. Restore als Journal-Eintrag festhalten, mit dem Zeitpunkt des Backups. Einträge
+   danach sind verloren und ihre Nummern werden neu vergeben: `bramble#<id>` in
+   neueren Commits kann dann auf einen falschen Eintrag zeigen.
+
+8. `/root/bramble-alt` löschen, sobald es nicht mehr gebraucht wird. Es enthält auch
+   die gelöschten Bilder, soweit ihre Dateien noch da waren.
+
+### 8d. Freigabe echter Bilder (Lera)
+
+Erst wenn alle Punkte belegt sind, das Flag dauerhaft einschalten (Abschnitt 6b)
+und die Freigabe als `notiz` ins Journal schreiben:
+
+- [ ] Bilder liegen im Borg-Archiv
+      (`borg list "$BORG_REPO::<archive>" opt/bramble/data/attachments`)
+- [ ] Restore-Test nach 8b: Prüfskript mit Exit 0 und mindestens einem Bild
+- [ ] Nachtests aus `#1905` und `#1908` erledigt
+      ([Liste](concepts/phase-7-1-livetest.md))
+
+Auch danach gilt: keine Bilder mit Secrets, Tokens oder privaten Daten.
 
 ---
 

@@ -100,7 +100,8 @@ def main() -> None:
         if config.enable_attachments:
             logger.warning(
                 "image attachments enabled: upload links and /attachments/ routes "
-                "are active (synthetic test images only until Phase 7.4)"
+                "are active (real images only after the operator's release, "
+                "never secrets or private data)"
             )
         server.run(transport="http", host=config.host, port=config.port)
 

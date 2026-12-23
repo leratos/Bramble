@@ -140,6 +140,8 @@ Während der Arbeit:
   stdio-Transport für das MCP-Protokoll reserviert).
 - Kein `print()` für Fehler/Warnungen. Kein bare `except:` — fange spezifische
   Exceptions.
+- Ausnahme: Kommandozeilen-Skripte in `scripts/` geben Ergebnisse und Fehler per
+  `print()` aus, Abbruchgründe auf stderr.
 - Tool-Fehler im MCP-Layer als `ToolError` übersetzen (bestehendes Muster).
 - Fehler mit Format-Argumenten loggen, z. B. `logger.error("Kontext: %s",
   detail)`, nicht mit f-Strings im Log-Call.
