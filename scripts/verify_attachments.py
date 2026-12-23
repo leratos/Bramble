@@ -49,7 +49,8 @@ class AttachmentVerifier:
     """Compare ``journal_attachments`` with the files; collect the findings."""
 
     def __init__(self, db_path: Path, attachments_dir: Path) -> None:
-        self._db_path = db_path
+        # Resolved: SQLite keeps the WAL next to the target of a symlink.
+        self._db_path = db_path.resolve()
         self._dir = attachments_dir
         self.errors: list[str] = []
         self.warnings: list[str] = []
@@ -117,7 +118,7 @@ class AttachmentVerifier:
 
         wal = Path(f"{self._db_path}-wal")
         shm = Path(f"{self._db_path}-shm")
-        uri = self._db_path.resolve().as_uri() + "?mode=ro"
+        uri = self._db_path.as_uri() + "?mode=ro"
         if wal.exists() and shm.exists():
             return uri
         if wal.exists() and wal.stat().st_size > 0:

@@ -254,6 +254,21 @@ class TestReadOnly:
             assert code == 0 and "1 attachment(s)" in output
             assert (db.db_path.read_bytes(), wal.read_bytes()) == before
 
+    def test_symlink_to_a_live_database_includes_its_wal(
+        self, check, store, db, tmp_path: Path
+    ) -> None:
+        link = tmp_path / "link.db"
+        try:
+            link.symlink_to(db.db_path)
+        except OSError:
+            pytest.skip("symlinks need extra rights on Windows")
+        with closing(sqlite3.connect(db.db_path)) as keeper:
+            keeper.execute("PRAGMA wal_autocheckpoint = 0")
+            keeper.execute("SELECT COUNT(*) FROM journal_attachments").fetchone()
+            _save(store)
+            code, output = check(db_path=link)
+        assert code == 0 and "1 attachment(s)" in output
+
     def test_wal_without_shm_is_refused(self, check, db) -> None:
         wal = Path(f"{db.db_path}-wal")
         wal.write_bytes(b"x" * 100)
