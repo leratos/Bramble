@@ -480,28 +480,16 @@ nach einem Restore neu gesetzt werden.
 
 ### Einbau in das aktuelle `/usr/local/bin/borg-backup.sh`
 
-Stand 2026-05-26 läuft auf dem Host ein zentrales Script mit
-`DUMP_DIR="/var/backups/db-dumps"` und einem einzigen `borg create`.
-Für genau dieses Script:
+Stand 2026-12-23 läuft auf dem Host ein zentrales Script für alle Dienste mit
+einem einzigen `borg create`. Es liegt bewusst nicht im Repo. Änderungen für
+Bramble:
 
-1. Im Konfigurationsblock nach den Synapse-Variablen ergänzen:
+1. Im Konfigurationsblock `BRAMBLE_SNAPSHOT` und `BRAMBLE_TOKENS` ersetzen:
 
 ```sh
-# Bramble (SQLite WAL + Bilder)
+# Bramble (SQLite-Snapshot, Bilder, Secrets, Units)
 BRAMBLE_SNAPSHOT=""
-BRAMBLE_PATHS=()
-```
-
-1. Nach dem Synapse-PostgreSQL-Dump und vor
-   `log "DB-Dumps abgeschlossen:"` ergänzen:
-
-```sh
-log "SQLite Snapshot: bramble..."
-BRAMBLE_SNAPSHOT=$(/opt/bramble/deploy/bramble-backup-snapshot.sh)
-log "Bramble Snapshot: ${BRAMBLE_SNAPSHOT}"
-
 BRAMBLE_PATHS=(
-    "$BRAMBLE_SNAPSHOT"
     /opt/bramble/data/attachments
     /opt/bramble/secrets/tokens.json
     /opt/bramble/secrets/admin-ui.json
@@ -511,34 +499,65 @@ BRAMBLE_PATHS=(
     /etc/fail2ban/filter.d/bramble.conf
     /etc/fail2ban/jail.d/bramble.conf
 )
-# Diese Pfade gibt es nicht auf jedem Host.
-for path in /opt/bramble/secrets/oauth.env \
-            /etc/systemd/system/bramble.service.d \
-            /etc/systemd/system/bramble-admin.service.d; do
-    if [ -e "$path" ]; then
-        BRAMBLE_PATHS+=("$path")
+BRAMBLE_OPTIONAL_PATHS=(
+    /opt/bramble/secrets/oauth.env
+    /etc/systemd/system/bramble.service.d
+    /etc/systemd/system/bramble-admin.service.d
+)
+```
+
+2. Den Archivnamen beim Start festlegen. Borgs Platzhalter `{now}` wird bei jedem
+   Aufruf neu berechnet; die Kontrolle in Schritt 5 fände das Archiv dann nicht:
+
+```sh
+ARCHIVE_NAME="server-$(date '+%Y-%m-%d_%H:%M')"
+```
+
+3. Den Snapshot als **letzten** Dump ziehen, direkt vor
+   `log "DB-Dumps abgeschlossen:"`:
+
+```sh
+log "SQLite Snapshot: bramble..."
+if BRAMBLE_SNAPSHOT=$(/opt/bramble/deploy/bramble-backup-snapshot.sh 2>>"$LOG_FILE"); then
+    BRAMBLE_PATHS=("$BRAMBLE_SNAPSHOT" "${BRAMBLE_PATHS[@]}")
+    log "Bramble Snapshot: ${BRAMBLE_SNAPSHOT}"
+else
+    log "FEHLER: Bramble Snapshot fehlgeschlagen – DB NICHT im Archiv"
+    notify_error "Bramble-SQLite-Snapshot fehlgeschlagen. Siehe ${LOG_FILE}"
+fi
+for f in "${BRAMBLE_OPTIONAL_PATHS[@]}"; do
+    if [[ -e "$f" ]]; then
+        BRAMBLE_PATHS+=("$f")
     else
-        log "Bramble: optionaler Pfad fehlt: $path"
+        log "Bramble: optionaler Pfad nicht vorhanden: $f"
     fi
 done
 ```
 
-1. Im `borg create`-Pfadblock die bisherigen Bramble-Zeilen durch **eine** Zeile
-   ersetzen:
+4. In `borg create` die bisherigen Bramble-Zeilen entfernen und als **ersten** Pfad
+   nach dem Archivnamen einsetzen. Borg liest die Pfade der Reihe nach; so liegt
+   zwischen Snapshot und Bildern wenig Zeit:
 
 ```sh
-    "${BRAMBLE_PATHS[@]}"                              \
+    "${BRAMBLE_PATHS[@]}"                               \
 ```
 
-1. Nach `borg create` prüfen, ob alles im Archiv liegt. `$ARCHIVE` an den
-   Variablennamen im Script anpassen:
+5. Nach `log "Backup erfolgreich erstellt"` prüfen, ob alles im Archiv liegt.
+   Fehlende Pfade sind für Borg nur eine Warnung:
 
 ```sh
-ARCHIVED=$(borg list --short "$BORG_REPO::$ARCHIVE" opt/bramble etc)
-for path in "${BRAMBLE_PATHS[@]}"; do
-    grep -Fxq -- "${path#/}" <<< "$ARCHIVED" \
-        || log "FEHLER: nicht im Archiv: $path"
+BRAMBLE_ARCHIVED=$(borg list --short "${BORG_REPO}::${ARCHIVE_NAME}" \
+    "${BRAMBLE_PATHS[@]#/}" 2>>"$LOG_FILE" || true)
+BRAMBLE_MISSING=""
+for f in "${BRAMBLE_PATHS[@]}"; do
+    if ! grep -Fxq -- "${f#/}" <<< "$BRAMBLE_ARCHIVED"; then
+        log "FEHLER: Bramble-Pfad nicht im Archiv: $f"
+        BRAMBLE_MISSING+="\n$f"
+    fi
 done
+if [[ -n "$BRAMBLE_MISSING" ]]; then
+    notify_error "Diese Bramble-Pfade fehlen im Archiv ${ARCHIVE_NAME}:${BRAMBLE_MISSING}"
+fi
 ```
 
 Arrays und `<<<` brauchen Bash (`#!/bin/bash`), nicht `sh`. Der Grund für das
