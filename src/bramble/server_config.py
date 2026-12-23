@@ -47,13 +47,8 @@ _DEFAULT_RATE_LIMIT_PER_IP = 120
 # OAuth knobs live in :class:`bramble.oauth_config.OAuthConfig`.
 _DEFAULT_ENABLE_OAUTH = False
 
-# Phase-7.0 image-probe spike (#1848). Registers the read-only
-# ``journal_image_probe`` diagnostic tool. Off by default; switched on only
-# for the client live test and off again afterwards.
-_DEFAULT_ENABLE_IMAGE_PROBE = False
-
 # Phase-7 image attachments (concept docs/concepts/phase-7-image-attachments.md).
-# Off by default; with it off the tool surface is unchanged and Pillow is
+# Off by default; with it off the attachment tools are missing and Pillow is
 # never imported. The public base URL builds the one-time upload/download
 # links; it is deliberately separate from the OAuth base URL (no fallback),
 # because the static-bearer path never loads the OAuth configuration.
@@ -77,7 +72,6 @@ ENV_TOKENS_FILE = "BRAMBLE_TOKENS_FILE"
 ENV_RATE_LIMIT_PER_TOKEN = "BRAMBLE_RATE_LIMIT_PER_TOKEN"
 ENV_RATE_LIMIT_PER_IP = "BRAMBLE_RATE_LIMIT_PER_IP"
 ENV_ENABLE_OAUTH = "BRAMBLE_ENABLE_OAUTH"
-ENV_ENABLE_IMAGE_PROBE = "BRAMBLE_ENABLE_IMAGE_PROBE"
 ENV_ENABLE_ATTACHMENTS = "BRAMBLE_ENABLE_ATTACHMENTS"
 ENV_ATTACHMENTS_DIR = "BRAMBLE_ATTACHMENTS_DIR"
 ENV_ATTACHMENTS_PUBLIC_BASE_URL = "BRAMBLE_ATTACHMENTS_PUBLIC_BASE_URL"
@@ -124,9 +118,6 @@ class ServerConfig:
         wire the OAuth provider + static-token verifier. Only consulted
         for the ``http`` transport. The OAuth-specific knobs live in
         :class:`bramble.oauth_config.OAuthConfig`.
-    enable_image_probe:
-        Phase-7.0 spike switch. ``True`` registers the diagnostic
-        ``journal_image_probe`` tool (needs Pillow). Default ``False``.
     enable_attachments:
         Phase-7 switch for image attachments (upload link, retrieval tool,
         HTTP routes). Default ``False``. Only effective on the ``http``
@@ -148,7 +139,6 @@ class ServerConfig:
     rate_limit_per_token: int = _DEFAULT_RATE_LIMIT_PER_TOKEN
     rate_limit_per_ip: int = _DEFAULT_RATE_LIMIT_PER_IP
     enable_oauth: bool = _DEFAULT_ENABLE_OAUTH
-    enable_image_probe: bool = _DEFAULT_ENABLE_IMAGE_PROBE
     enable_attachments: bool = _DEFAULT_ENABLE_ATTACHMENTS
     attachments_dir: Path = _DEFAULT_ATTACHMENTS_DIR
     attachments_public_base_url: str | None = None
@@ -162,7 +152,6 @@ class ServerConfig:
         self._validate_tokens_file()
         self._validate_rate_limits()
         self._validate_enable_oauth()
-        self._validate_enable_image_probe()
         self._validate_attachments()
 
     # ------------------------------------------------------------------
@@ -221,10 +210,6 @@ class ServerConfig:
     def _validate_enable_oauth(self) -> None:
         if not isinstance(self.enable_oauth, bool):
             raise TypeError("enable_oauth must be a bool")
-
-    def _validate_enable_image_probe(self) -> None:
-        if not isinstance(self.enable_image_probe, bool):
-            raise TypeError("enable_image_probe must be a bool")
 
     def _validate_attachments(self) -> None:
         if not isinstance(self.enable_attachments, bool):
@@ -316,12 +301,6 @@ class ServerConfig:
             default=_DEFAULT_ENABLE_OAUTH,
             field_name="enable_oauth",
         )
-        enable_image_probe = _resolve_bool(
-            cli=ns.enable_image_probe,
-            env_value=environ.get(ENV_ENABLE_IMAGE_PROBE),
-            default=_DEFAULT_ENABLE_IMAGE_PROBE,
-            field_name="enable_image_probe",
-        )
         enable_attachments = _resolve_bool(
             cli=ns.enable_attachments,
             env_value=environ.get(ENV_ENABLE_ATTACHMENTS),
@@ -348,7 +327,6 @@ class ServerConfig:
             rate_limit_per_token=rate_limit_per_token,
             rate_limit_per_ip=rate_limit_per_ip,
             enable_oauth=enable_oauth,
-            enable_image_probe=enable_image_probe,
             enable_attachments=enable_attachments,
             attachments_dir=attachments_dir,
             attachments_public_base_url=attachments_public_base_url,
@@ -425,17 +403,6 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "Enable the self-hosted OAuth 2.1 Authorization Server on the "
             f"http transport (env: {ENV_ENABLE_OAUTH})."
-        ),
-    )
-    parser.add_argument(
-        "--enable-image-probe",
-        dest="enable_image_probe",
-        action="store_const",
-        const=True,
-        default=None,
-        help=(
-            "Register the Phase-7.0 diagnostic journal_image_probe tool "
-            f"(env: {ENV_ENABLE_IMAGE_PROBE})."
         ),
     )
     parser.add_argument(

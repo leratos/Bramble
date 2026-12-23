@@ -40,8 +40,10 @@ ein Bild beisteuern.
 2. **Kein Bild ungefragt.** `context`, `read` und `search` liefern nur Verweise.
 3. **Append-only.** Ein Eintrag bekommt seine Anhänge beim Schreiben, danach
    nie wieder. Einzige Ausnahme ist das Löschen über die Admin-UI.
-4. **Bestehendes bricht nicht.** Neue Parameter sind optional, Flag aus heißt
-   unveränderte Tool-Oberfläche.
+4. **Bestehendes bricht nicht.** Neue Parameter sind optional. Flag aus heißt:
+   gleiche Tool-Liste wie ohne Phase 7. Der Parameter `attachments` von
+   `journal_append` und das Ausgabefeld bleiben sichtbar (`#1901`), IDs werden
+   aber abgelehnt.
 
 ## Entscheidungen
 
@@ -122,7 +124,7 @@ ein Log-Eintrag je Abruf.
 | Bilder je Eintrag | 5 |
 | Kontingent je Projekt | 500 MB gespeicherte Bytes, inkl. ungebundener |
 | Bild im Tool-Ergebnis | 1.450.000 B PNG (unter dem belegten Maximum) |
-| Ungebundene Uploads | nach 24 Stunden entfernt |
+| Ungebundene Uploads | nach 24 Stunden entfernt (beim Start und vor jedem neuen Link) |
 
 MB = 10⁶ Byte. Dekodieren läuft einzeln (Semaphore 1): 16 Megapixel RGBA
 belegen 64 MB je Puffer, und es gibt mehrere davon.
@@ -178,7 +180,9 @@ OAuth-Clients hochladen.
 
 **`journal_append(..., attachments: list[str] | None = None)`**
 Bindet in derselben Transaktion wie der Eintrag. Unbekannte, fremde, bereits
-gebundene oder noch nicht hochgeladene IDs lehnen den ganzen Eintrag ab.
+gebundene oder noch nicht hochgeladene IDs lehnen den ganzen Eintrag ab. Ein
+ungebundener Upload, der älter als 24 Stunden, aber noch vorhanden ist, darf
+gebunden werden (`#1907`).
 
 **`journal_attachment_get(attachment_id, view="preview", crop=None)`**
 Lese-Tool, `output_schema=None`, kein `structuredContent`. Ergebnis: ein
@@ -198,7 +202,8 @@ für den Livetest. Bei gelöschten Bildern kommt nur Text mit der ID des
 Lösch-Eintrags.
 
 **Alle Lese-Tools:** Einträge erhalten `attachments: [{id, role, description,
-width, height, stored_bytes, deleted}]`, sonst eine leere Liste.
+width, height, stored_bytes, deleted}]`, sonst eine leere Liste. Reihenfolge:
+Upload-Zeitpunkt, dann ID.
 
 ## HTTP-Routen
 
@@ -278,8 +283,9 @@ eigenes Tool. Kann Codex nicht per `curl` hochladen, nutzt Lera den Link.
 - `journal_db.py`: atomare Bindung in `append`, Laden in `_rows_to_entries`.
 - `journal_mcp_server.py`: Parameter `attachments`, Ausgabe in `_entry_to_dict`.
 - `agent_guide.py`: Regeln und neue Version. Nur Belegbilder; keine Secrets,
-  Tokens oder privaten Daten im Bild; aussagekräftige Beschreibung, weil nur
-  Text auffindbar ist; Vorschau zuerst, Original oder Ausschnitt nur bei Bedarf.
+  Tokens oder privaten Daten im Bild; aussagekräftige Beschreibung; Bildinhalt
+  zusätzlich im Eintragstext beschreiben, weil die Suche nur Titel und `content`
+  erfasst, nicht die Beschreibung; Vorschau zuerst, Original oder Ausschnitt nur bei Bedarf.
 - Probe-Code aus 7.0 laut Entfernliste im Konzept 7.0 löschen.
 
 ### 7.3 – Admin-UI: Anzeigen und Löschen

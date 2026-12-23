@@ -123,6 +123,18 @@ def _entry_to_dict(entry: JournalEntry) -> dict[str, Any]:
             {"from_entry_id": link.entry_id, "relation": link.relation.value}
             for link in entry.backlinks
         ],
+        "attachments": [
+            {
+                "id": attachment.id,
+                "role": attachment.role,
+                "description": attachment.description,
+                "width": attachment.width,
+                "height": attachment.height,
+                "stored_bytes": attachment.stored_bytes,
+                "deleted": attachment.is_deleted,
+            }
+            for attachment in entry.attachments
+        ],
     }
 
 
@@ -518,17 +530,10 @@ class _PrincipalRateLimitMiddleware(Middleware):
         return project
 
 
-# Variants of the Phase-7.0 journal_image_probe tool. Mirrors
-# bramble.image_probe_tool.ProbeVariant; duplicated here (and kept in sync by
-# a test) because tool annotations are resolved at module level, and
-# importing the probe module eagerly would load Pillow.
-_ProbeVariant = Literal["plain", "structured", "medium", "large"]
-
-
 # Phase-7 attachment tool parameter types. Mirror bramble.attachment
 # (ATTACHMENT_ROLES) and bramble.attachment_renderer (VIEWS); duplicated here
-# and kept in sync by a test, because the attachment modules load Pillow and
-# must stay out of the eager import path.
+# and kept in sync by a test: Literal needs constants, and the renderer loads
+# Pillow, which must stay out of the eager import path.
 _AttachmentRole = Literal["reference", "expected", "actual", "evidence"]
 _AttachmentView = Literal["preview", "original"]
 
@@ -541,7 +546,7 @@ def _validate_description(description: str, max_chars: int) -> str:
     text = description.strip()
     if not text:
         raise ValueError(
-            "description must not be empty: it is the only searchable text of an image"
+            "description must not be empty: say what the image shows and why it matters"
         )
     if len(text) > max_chars:
         raise ValueError(f"description must be at most {max_chars} characters")
@@ -589,18 +594,15 @@ class JournalMCPServer:
         :class:`_PrincipalRateLimitMiddleware` then enforces rate limits,
         the read-only gate and the project binding. Requires
         ``rate_limiter`` and is mutually exclusive with ``auth_validator``.
-    enable_image_probe:
-        Phase-7.0 spike switch (``BRAMBLE_ENABLE_IMAGE_PROBE``). When
-        ``True`` the read-only ``journal_image_probe`` tool is registered;
-        the default ``False`` leaves the tool surface unchanged and never
-        imports Pillow.
     enable_attachments:
         Phase-7 switch (``BRAMBLE_ENABLE_ATTACHMENTS``). When ``True`` the
         tools ``journal_attachment_upload_link`` (write) and
         ``journal_attachment_get`` (read) plus the one-time-link HTTP routes
         under ``/attachments/`` are registered. Requires
         ``attachments_dir`` and ``attachments_public_base_url``. The default
-        ``False`` leaves tools and routes unchanged and never imports Pillow.
+        ``False`` registers neither, never imports Pillow and makes
+        ``journal_append`` reject a non-empty ``attachments`` list; existing
+        references stay readable.
     attachment_limits:
         Optional :class:`~bramble.attachment_limits.AttachmentLimits`
         override (tests); production uses the defaults.
@@ -616,7 +618,6 @@ class JournalMCPServer:
         http_middleware: list[Any] | None = None,
         oauth_grant_store: Any = None,
         oauth_allow_write: bool = False,
-        enable_image_probe: bool = False,
         enable_attachments: bool = False,
         attachments_dir: Path | None = None,
         attachments_public_base_url: str | None = None,
@@ -648,7 +649,6 @@ class JournalMCPServer:
         self._http_middleware: list[Any] = list(http_middleware or [])
         self._oauth_grant_store = oauth_grant_store
         self._oauth_allow_write = oauth_allow_write
-        self._enable_image_probe = enable_image_probe
         if enable_attachments and (
             attachments_dir is None or not attachments_public_base_url
         ):
@@ -680,8 +680,9 @@ class JournalMCPServer:
         if enable_attachments:
             instructions += (
                 " Image attachments: journal_attachment_upload_link returns a "
-                "one-time upload link, journal_attachment_get shows an image "
-                "(preview first; original or crop only when needed)."
+                "one-time upload link, journal_append(attachments=[...]) binds "
+                "uploaded images to a new entry, journal_attachment_get shows "
+                "an image (preview first; original or crop only when needed)."
             )
 
         app_kwargs: dict[str, Any] = {"name": "bramble", "instructions": instructions}
@@ -736,6 +737,7 @@ class JournalMCPServer:
 
         app = self._app
         db = self._db
+        attachments_enabled = self._enable_attachments
         # journal_resolve classifies (read) then appends (write) across two
         # connections, so two concurrent resolves of the same id could both
         # pass the "open" check before either commits and both write a closing
@@ -770,6 +772,7 @@ class JournalMCPServer:
             actor: str | None = None,
             client: str | None = None,
             source: str | None = None,
+            attachments: list[str] | None = None,
         ) -> dict[str, Any]:
             """Append a new journal entry and return it with its assigned id.
 
@@ -780,6 +783,13 @@ class JournalMCPServer:
             On the authenticated ``http`` transport the bearer token is
             bound to one project: appending to a different project is
             rejected (Phase-3 Decision B).
+
+            ``attachments`` binds up to 5 uploaded images by id (from
+            ``journal_attachment_upload_link``) to this entry. They must
+            belong to the same project and not be bound yet; otherwise no
+            entry is written. Images cannot be added to an entry later.
+            Describe what they show in ``content`` as well: search covers
+            only title and content, not image descriptions.
             """
 
             _require_kebab_case(project)
@@ -791,6 +801,11 @@ class JournalMCPServer:
                 raise ValueError(
                     f"status {status!r} is not allowed; must be one of: {allowed}"
                 ) from exc
+            if attachments and not attachments_enabled:
+                raise ValueError(
+                    "image attachments are disabled on this server; "
+                    "no entry was written. Append again without attachments"
+                )
 
             entry = JournalEntry(
                 project=project,
@@ -804,7 +819,9 @@ class JournalMCPServer:
                 tags=tags or (),
                 links=links or (),
             )
-            persisted = await asyncio.to_thread(db.append, entry)
+            persisted = await asyncio.to_thread(
+                db.append, entry, attachment_ids=attachments or ()
+            )
             return _entry_to_dict(persisted)
 
         @app.tool
@@ -1075,37 +1092,8 @@ class JournalMCPServer:
 
             return {"version": AGENT_GUIDE_VERSION, "guide": AGENT_GUIDE}
 
-        if self._enable_image_probe:
-            self._register_image_probe()
         if self._enable_attachments:
             self._register_attachments()
-
-    def _register_image_probe(self) -> None:
-        """Register the Phase-7.0 ``journal_image_probe`` spike tool.
-
-        Imported lazily so Pillow is only loaded when the feature flag is on.
-        ``output_schema=None`` stops FastMCP from deriving an output schema:
-        the plain variants must carry *only* an ``ImageContent`` block.
-        """
-
-        from bramble.image_probe_tool import ImageProbeTool
-
-        probe = ImageProbeTool()
-
-        @self._app.tool(output_schema=None)
-        @translate_errors
-        async def journal_image_probe(variant: _ProbeVariant = "plain") -> Any:
-            """Return a synthetic PNG test card as an MCP image (diagnostic).
-
-            Temporary Phase-7.0 probe: checks whether the calling client's
-            model can see images returned by an MCP tool. The card shows a
-            6-character code and three coloured shapes; describe what you see.
-            ``variant``: ``plain`` (image only), ``structured`` (image plus
-            structured content), ``medium`` (~0.7 MB) or ``large`` (~1.5 MB).
-            """
-
-            principal = _caller_principal()
-            return await asyncio.to_thread(probe.run, variant, principal=principal)
 
     def _register_attachments(self) -> None:
         """Register the Phase-7.1 attachment tools and HTTP routes.
@@ -1161,10 +1149,14 @@ class JournalMCPServer:
             link in a browser (also on a phone) and pick a file. PNG or JPEG,
             at most 5 MB; it is stored as a pixel-exact PNG without metadata.
             The link allows one successful upload into ``project`` and gives
-            no read access. Then show it with ``journal_attachment_get``.
+            no read access. Then bind it to a new entry with
+            ``journal_append(attachments=["<attachment_id>"])``; an upload that
+            stays unbound is removed after 24 hours.
+            ``journal_attachment_get`` shows the image.
 
-            ``description`` (1-500 characters) is the only searchable text of
-            the image: say what it shows and why it matters. ``role`` is one
+            ``description`` (1-500 characters) says what the image shows and
+            why it matters. It is not searchable: search covers only title and
+            content, so describe the image in the entry too. ``role`` is one
             of ``reference``, ``expected``, ``actual``, ``evidence``. Never
             upload screenshots that show secrets, tokens or private data.
             """
@@ -1208,8 +1200,10 @@ class JournalMCPServer:
                 "curl": f'curl -sS -F "file=@<path-to-image>" {upload_url}',
                 "next_step": (
                     "Upload the file (curl or browser), then call "
-                    "journal_attachment_get with this attachment_id. The link "
-                    "is secret: do not repeat it in journal entries."
+                    f'journal_append(project="{project}", ..., '
+                    f'attachments=["{attachment_id}"]) to bind it to a new '
+                    "entry; unbound uploads are removed after 24 hours. The "
+                    "link is secret: do not repeat it in journal entries."
                 ),
             }
 

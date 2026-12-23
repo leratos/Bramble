@@ -26,7 +26,6 @@ from bramble.server_config import (
     ENV_ATTACHMENTS_PUBLIC_BASE_URL,
     ENV_DB_PATH,
     ENV_ENABLE_ATTACHMENTS,
-    ENV_ENABLE_IMAGE_PROBE,
     ENV_HOST,
     ENV_LOG_LEVEL,
     ENV_PORT,
@@ -49,7 +48,6 @@ def _clear_bramble_env(monkeypatch: pytest.MonkeyPatch) -> None:
         ENV_TOKENS_FILE,
         ENV_RATE_LIMIT_PER_TOKEN,
         ENV_RATE_LIMIT_PER_IP,
-        ENV_ENABLE_IMAGE_PROBE,
         ENV_ENABLE_ATTACHMENTS,
         ENV_ATTACHMENTS_DIR,
         ENV_ATTACHMENTS_PUBLIC_BASE_URL,
@@ -90,28 +88,6 @@ class TestMainWiring:
 
         assert db_path.exists(), "main() must create and initialise the DB"
         assert captured == {"transport": "stdio"}
-
-    @pytest.mark.parametrize("enabled", [False, True])
-    def test_stdio_passes_image_probe_flag(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        enabled: bool,
-    ) -> None:
-        _clear_bramble_env(monkeypatch)
-        if enabled:
-            monkeypatch.setenv(ENV_ENABLE_IMAGE_PROBE, "true")
-        monkeypatch.setattr(
-            sys, "argv", ["bramble-server", "--db", str(tmp_path / "bramble.db")]
-        )
-        listed: dict[str, bool] = {}
-
-        def fake_run(self: JournalMCPServer, **kwargs: object) -> None:
-            listed["probe"] = self._enable_image_probe
-
-        monkeypatch.setattr(JournalMCPServer, "run", fake_run)
-        cli.main()
-        assert listed == {"probe": enabled}
 
     def test_uses_http_when_configured_via_cli(
         self,
@@ -246,57 +222,6 @@ class TestMainWiring:
         cli.main()  # must not raise FileNotFoundError on the missing tokens file
 
         assert built["auth_provider"] is not None
-
-    @pytest.mark.parametrize("oauth", [False, True])
-    def test_http_paths_pass_image_probe_flag(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        tmp_path: Path,
-        oauth: bool,
-    ) -> None:
-        _clear_bramble_env(monkeypatch)
-        tokens_file = _write_tokens_file(tmp_path)
-        if oauth:
-            owner_secret = tmp_path / "oauth-owner.json"
-            owner_secret.write_text(
-                json.dumps(
-                    {"username": "owner", "password_hash": hash_admin_password("pw")}
-                ),
-                encoding="utf-8",
-            )
-            monkeypatch.setenv("BRAMBLE_ENABLE_OAUTH", "true")
-            monkeypatch.setenv("BRAMBLE_OAUTH_PUBLIC_BASE_URL", "https://journal.test")
-            monkeypatch.setenv("BRAMBLE_OAUTH_OWNER_SECRET_FILE", str(owner_secret))
-            monkeypatch.setenv("BRAMBLE_OAUTH_DB_PATH", str(tmp_path / "oauth.db"))
-        else:
-            monkeypatch.delenv("BRAMBLE_ENABLE_OAUTH", raising=False)
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            [
-                "bramble-server",
-                "--db",
-                str(tmp_path / "bramble.db"),
-                "--transport",
-                "http",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "9100",
-                "--tokens-file",
-                str(tokens_file),
-                "--enable-image-probe",
-            ],
-        )
-        built: dict = {}
-
-        def fake_run(self: JournalMCPServer, **kwargs: object) -> None:
-            built["oauth"] = self._auth_provider is not None
-            built["probe"] = self._enable_image_probe
-
-        monkeypatch.setattr(JournalMCPServer, "run", fake_run)
-        cli.main()
-        assert built == {"oauth": oauth, "probe": True}
 
     @pytest.mark.parametrize("oauth", [False, True])
     def test_http_paths_pass_attachment_settings(

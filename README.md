@@ -72,7 +72,7 @@ translation:
 | --- | --- |
 | `journal_guide()` | Canonical, project-agnostic working conventions (single source of truth, call at session start) |
 | `journal_read(project, n=80)` | Newest `n` entries for a project, newest first |
-| `journal_append(project, status, content, phase=None, title=None)` | Write a new entry; the timestamp is set server-side |
+| `journal_append(project, status, content, phase=None, title=None, tags=None, links=None, attachments=None, ...)` | Write a new entry; the timestamp is set server-side. `attachments` binds uploaded images by id |
 | `journal_search(project, query, limit=20)` | FTS5 full-text search, MATCH syntax passed through |
 | `journal_search_all(...)` | Cross-project FTS5 search with optional filters, at most 100 hits |
 | `journal_context(project, n_recent=10, include_cross_project=True, full=False)` | Curated session-start context (open items, bugfixes, decisions, related projects); `content` is previewed (truncated) by default (+ `content_chars`/`content_truncated`), `full=True` for the full body |
@@ -81,8 +81,8 @@ translation:
 | `journal_resolve(project, resolves=[ids], title=None, content=None)` | Close open `in_arbeit` entries: writes one append-only entry with `resolves` links to the ids and reports `resolved`/`skipped` (missing / other project / not in_arbeit / already resolved) |
 | `journal_list_projects()` | `(project, entry_count, last_timestamp)` per project, most recent activity first |
 
-Two more tools exist only while `BRAMBLE_ENABLE_ATTACHMENTS=true` (Phase 7.1,
-see [Image attachments](#image-attachments-phase-71)):
+Two more tools exist only while `BRAMBLE_ENABLE_ATTACHMENTS=true` (see
+[Image attachments](#image-attachments-phase-7)):
 `journal_attachment_upload_link(project, description, role="evidence")` (write
 tool) and `journal_attachment_get(attachment_id, view="preview", crop=None)`.
 
@@ -167,7 +167,6 @@ Priority: CLI argument > environment variable > default.
 | `--rate-limit-per-token N` | `BRAMBLE_RATE_LIMIT_PER_TOKEN` | `60` |
 | `--rate-limit-per-ip N` | `BRAMBLE_RATE_LIMIT_PER_IP` | `120` |
 | `--enable-oauth` | `BRAMBLE_ENABLE_OAUTH` | `false` |
-| `--enable-image-probe` | `BRAMBLE_ENABLE_IMAGE_PROBE` | `false` |
 | `--enable-attachments` | `BRAMBLE_ENABLE_ATTACHMENTS` | `false` |
 | `--attachments-dir PATH` | `BRAMBLE_ATTACHMENTS_DIR` | `./data/attachments` |
 | `--attachments-public-base-url URL` | `BRAMBLE_ATTACHMENTS_PUBLIC_BASE_URL` | – (required when attachments are on, http) |
@@ -214,24 +213,16 @@ paths through to the backend (see `deploy/plesk-nginx-directives.conf`). Full
 design and the rollout/compliance gate are in
 [`docs/concepts/phase-6-oauth-authorization-server.md`](docs/concepts/phase-6-oauth-authorization-server.md).
 
-### Image probe (Phase 7.0 spike)
+### Image attachments (Phase 7)
 
-`BRAMBLE_ENABLE_IMAGE_PROBE=true` registers the temporary diagnostic tool
-`journal_image_probe(variant)`, which returns a synthetic PNG test card as a
-native MCP image (`plain`, `structured`, `medium`, `large`). It is used once to
-check, per client, whether the model really sees MCP images; the solution is
-only written to the server log. Keep it **off** outside that test. Details,
-test protocol and results:
-[`docs/concepts/phase-7-0-image-probe-spike.md`](docs/concepts/phase-7-0-image-probe-spike.md).
-
-### Image attachments (Phase 7.1)
-
-Journal entries will carry images as evidence (reference poses, expected vs.
-actual renders, error screenshots). Phase 7.1 delivers upload and retrieval
-behind `BRAMBLE_ENABLE_ATTACHMENTS` (**off by default**; flag off = unchanged
-tool list, no `/attachments/` routes, Pillow never imported). Binding images to
-entries follows in 7.2, admin deletion in 7.3, backup in 7.4. Until 7.4 only
-synthetic test images. Concept:
+Journal entries can carry images as evidence (reference poses, expected vs.
+actual renders, error screenshots). Upload, retrieval (7.1) and binding to
+entries (7.2) sit behind `BRAMBLE_ENABLE_ATTACHMENTS` (**off by default**).
+Flag off = the two attachment tools and the `/attachments/` routes are missing,
+Pillow is never imported and `journal_append` refuses a non-empty
+`attachments` list; references on existing entries stay readable. Admin
+deletion follows in 7.3, backup in 7.4. Until 7.4 only synthetic test images.
+Concept:
 [`docs/concepts/phase-7-image-attachments.md`](docs/concepts/phase-7-image-attachments.md).
 
 Flow (one way for every client):
@@ -243,11 +234,20 @@ Flow (one way for every client):
 2. Upload: `curl -F "file=@image.png" <upload_url>` (Claude Code, Codex), or
    open the link in a browser / on a phone and pick a file. PNG or JPEG, at
    most 5 MB and 16 megapixels.
-3. `journal_attachment_get(attachment_id, view="preview"|"original",
+3. `journal_append(..., attachments=["att_…"])` binds up to 5 images to the new
+   entry, in one transaction: if an id is unknown, deleted, already bound or
+   belongs to another project, no entry is written. Images cannot be added to
+   an entry later.
+4. `journal_attachment_get(attachment_id, view="preview"|"original",
    crop=[x, y, w, h])` returns a text block with metadata followed by the image
    (no `structuredContent`). The text states `pixel_exact`; a scaled preview is
    never presented as the original. Originals above 1,450,000 B come back as a
    one-time download link.
+
+Every tool that returns entries adds `attachments: [{id, role, description,
+width, height, stored_bytes, deleted}]` in upload order (empty list without
+images), never the images themselves. Full-text search covers only title and
+content, not the image description, so describe the image in the entry too.
 
 Storage is pixel-exact: every upload is decoded, converted losslessly
 (palette, 1-bit, `tRNS` become real channels; JPEG is rotated per EXIF) and
@@ -379,7 +379,7 @@ Bramble/
 │   └── journal.txt      # legacy import source; no new entries
 ├── deploy/              # example systemd/Nginx/Fail2Ban configs (adapt to your host)
 ├── scripts/
-│   ├── attachment_pixel_check.py  # Phase-7.1 live test: test images, pixel compare
+│   ├── attachment_pixel_check.py  # attachment live tests: test images, pixel compare
 │   ├── gen_admin_secret.py
 │   ├── gen_token.py     # create/rotate project tokens
 │   ├── import_journal_txt.py

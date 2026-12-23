@@ -28,12 +28,11 @@ dependencies = [
     "uvicorn>=0.30,<1",
     "argon2-cffi>=23,<26",
     "python-json-logger>=4,<5",
-    # Phase 7: pixel-exact image attachments (decode, verify, re-encode) and
-    # the 7.0 probe card. >=10.1 for the bundled scalable default font. Only
-    # imported when an image feature flag is on. The pixel-exactness tests
-    # run against Pillow 13.0.0; re-run tests/test_image_normalizer.py
-    # after a Pillow upgrade.
-    "pillow>=10.1",
+    # Phase 7: pixel-exact image attachments (decode, verify, re-encode). Only
+    # imported when the attachments flag is on. Pinned to the major version
+    # the pixel-exactness guarantee is tested against (13.0.0); re-run
+    # tests/test_image_normalizer.py before raising it.
+    "pillow>=13,<14",
     # Phase 7.1: multipart form parsing for the attachment upload route
     # (Starlette needs it). Previously only a transitive dependency of mcp;
     # >=0.0.18 for the CVE-2024-53981 fix.

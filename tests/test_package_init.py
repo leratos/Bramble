@@ -107,9 +107,11 @@ class TestPackageImportSurface:
         assert "ok" in result.stdout
 
     def test_journal_mcp_server_does_not_load_pillow(self) -> None:
-        # Phase 7.0: Pillow and the image-probe modules are only imported when
-        # the image-probe feature flag is on. Building a server with the flag
-        # off (the default) must not load them either.
+        # Pillow and the attachment modules are only imported when the
+        # attachments feature flag is on. Building a server with the flag off
+        # (the default) must not load them either. Two stdlib-only modules are
+        # exempt: JournalEntry carries Attachment values and JournalDB needs
+        # the per-entry limit (Phase 7.2).
         result = _run(
             """
             import sys, tempfile, pathlib
@@ -118,11 +120,12 @@ class TestPackageImportSurface:
             db = JournalDB(pathlib.Path(tempfile.mkdtemp()) / "x.db")
             db.initialize()
             JournalMCPServer(db)
+            allowed = {"bramble.attachment", "bramble.attachment_limits"}
             leaked = [
                 m for m in sys.modules
                 if m == "PIL" or m.startswith("PIL.")
-                or "image_probe" in m or m.startswith("bramble.probe_")
-                or m.startswith("bramble.attachment") or m.startswith("bramble.image_")
+                or (m.startswith("bramble.attachment") and m not in allowed)
+                or m.startswith("bramble.image_")
                 or m == "bramble.normalized_image"
             ]
             assert not leaked, leaked

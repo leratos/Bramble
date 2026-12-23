@@ -92,7 +92,7 @@ Fehlerübersetzung:
 | --- | --- |
 | `journal_guide()` | Kanonische, projektübergreifende Arbeitskonventionen (Single Source of Truth, am Session-Start aufrufen) |
 | `journal_read(project, n=80)` | Neueste `n` Einträge für ein Projekt, neueste zuerst |
-| `journal_append(project, status, content, phase=None, title=None)` | Neuen Eintrag schreiben; Timestamp wird serverseitig gesetzt |
+| `journal_append(project, status, content, phase=None, title=None, tags=None, links=None, attachments=None, ...)` | Neuen Eintrag schreiben; Timestamp wird serverseitig gesetzt. `attachments` bindet hochgeladene Bilder per ID (nur mit `BRAMBLE_ENABLE_ATTACHMENTS`) |
 | `journal_search(project, query, limit=20)` | FTS5-Volltextsuche, MATCH-Syntax durchgereicht |
 | `journal_search_all(...)` | Projektuebergreifende FTS5-Suche mit optionalen Filtern, maximal 100 Treffer |
 | `journal_context(project, n_recent=10, include_cross_project=True, full=False)` | Kuratierter Session-Startkontext (offene Punkte, Bugfixes, Entscheidungen, Related-Projects); `content` standardmäßig als Vorschau gekürzt (+ `content_chars`/`content_truncated`), `full=True` für Volltext |
