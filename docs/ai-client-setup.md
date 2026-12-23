@@ -70,6 +70,12 @@ below is just an overview.
 | `journal_open_items(project=None, limit=50)` | Open work items, newest first, optionally filtered per project |
 | `journal_resolve(project, resolves=[ids])` | Close open `in_arbeit` entries via `resolves` links; reports closed/skipped ids |
 | `journal_list_projects()` | List projects with counts and last activity |
+| `journal_attachment_upload_link(project, description, role="evidence")` | Only with attachments enabled: one-time link to upload an image |
+| `journal_attachment_get(attachment_id, view="preview", crop=None)` | Only with attachments enabled: look at an image |
+
+Images: real images only after the operator has released the feature, and never
+images that show secrets, tokens or private data. Every connected client can
+load every image, and the image then goes to that client's AI provider.
 
 `journal_append` is bound to the token's project. A `bramble` token may
 therefore only write to `project="bramble"`. Reading and searching stay

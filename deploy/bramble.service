@@ -57,9 +57,10 @@ Environment=BRAMBLE_OAUTH_ALLOW_WRITE=false
 
 # Phase 7 image attachments (docs/concepts/phase-7-image-attachments.md).
 # Off by default. Switch on only together with the nginx location
-# "/attachments/" (deploy/plesk-nginx-directives.conf); until Phase 7.4
-# (backup + restore test) only for the live test with synthetic images, then
-# back to false. The directory lies inside ReadWritePaths=/opt/bramble/data.
+# "/attachments/" (deploy/plesk-nginx-directives.conf). Permanently on, and
+# real images, only after the release checklist in docs/deployment.md (8d);
+# never images with secrets or private data. Set it in a drop-in, not here.
+# The directory lies inside ReadWritePaths=/opt/bramble/data.
 # The base URL builds the one-time upload/download links (no fallback to the
 # OAuth base URL); the server refuses to start with the flag on but no URL.
 Environment=BRAMBLE_ENABLE_ATTACHMENTS=false

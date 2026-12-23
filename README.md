@@ -221,8 +221,10 @@ entries (7.2) sit behind `BRAMBLE_ENABLE_ATTACHMENTS` (**off by default**).
 Flag off = the two attachment tools and the `/attachments/` routes are missing,
 Pillow is never imported and `journal_append` refuses a non-empty
 `attachments` list; references on existing entries stay readable. Images
-can be deleted in the [admin UI](#admin-ui) only; backup follows in 7.4. Until
-7.4 only synthetic test images.
+can be deleted in the [admin UI](#admin-ui) only. Real images are fine once the
+operator has released the feature (backup and restore test passed, checklist in
+[`docs/deployment.md`](docs/deployment.md), section 8d), but never images that
+show secrets or private data.
 Concept:
 [`docs/concepts/phase-7-image-attachments.md`](docs/concepts/phase-7-image-attachments.md).
 
@@ -258,6 +260,16 @@ and CMYK are rejected. Files live under
 `<attachments_dir>/<sha[0:2]>/<sha256>.png` (identical images share a file),
 rows in `journal_attachments`. Limits: 500 MB per project, uploads never bound
 to an entry are removed after 24 hours.
+
+Back up the image directory together with the database: first the snapshot, then
+the files. `scripts/verify_attachments.py` checks a database or a restored
+snapshot against the files without changing anything (exit code 0 = ok,
+1 = errors, 2 = check not possible; `--strict` also fails on warnings):
+
+```bash
+python scripts/verify_attachments.py --db ./data/bramble.db \
+    --attachments-dir ./data/attachments
+```
 
 The `/attachments/` routes run without MCP auth (FastMCP custom routes); the
 link secret and the per-IP rate limit protect them, invalid/expired/used links
@@ -394,7 +406,8 @@ Bramble/
 │   ├── gen_token.py     # create/rotate project tokens
 │   ├── import_journal_txt.py
 │   ├── init_db.py       # migration / DB bootstrap
-│   └── smoke_http.py    # manual HTTP smoke script
+│   ├── smoke_http.py    # manual HTTP smoke script
+│   └── verify_attachments.py  # check database against image files (restore test)
 ├── src/bramble/         # source (one class per file)
 └── tests/               # pytest tests
 ```

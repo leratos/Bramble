@@ -185,6 +185,25 @@ Priorität: CLI-Argument > Umgebungsvariable > Default.
 Logs werden als JSON auf stderr geschrieben (stdout ist beim stdio-Transport
 für das MCP-Protokoll reserviert).
 
+### Bild-Anhänge (Phase 7)
+
+Einträge können Bilder als Belege tragen. Upload, Abruf und Bindung sind nur mit
+`BRAMBLE_ENABLE_ATTACHMENTS=true` aktiv (Default aus): Upload-Link über
+`journal_attachment_upload_link` holen, Datei hochladen, ID in
+`journal_append(..., attachments=[...])` angeben, Abruf über
+`journal_attachment_get`. Echte Bilder sind erst nach der Freigabe durch den
+Betreiber erlaubt ([docs/deployment.md](docs/deployment.md), Abschnitt 8d), Bilder
+mit Secrets oder privaten Daten nie. Ablauf und Grenzwerte stehen in der
+[englischen README](README.md#image-attachments-phase-7).
+
+`scripts/verify_attachments.py` prüft eine Datenbank oder einen
+wiederhergestellten Snapshot gegen das Bildverzeichnis, ohne etwas zu ändern:
+
+```bash
+python scripts/verify_attachments.py --db ./data/bramble.db \
+    --attachments-dir ./data/attachments
+```
+
 ### Admin-UI (Phase 4b)
 
 Der separate Admin-Server rendert Starlette/Jinja2-Views und bindet per
@@ -328,7 +347,8 @@ Bramble/
 │   ├── gen_token.py     # Projekt-Token erzeugen/rotieren
 │   ├── import_journal_txt.py
 │   ├── init_db.py       # Migration / DB-Bootstrap
-│   └── smoke_http.py    # manuelles HTTP-Smoke-Skript
+│   ├── smoke_http.py    # manuelles HTTP-Smoke-Skript
+│   └── verify_attachments.py  # Datenbank gegen Bilddateien prüfen (Restore-Test)
 ├── src/bramble/         # Quellcode (eine Klasse pro Datei)
 └── tests/               # pytest-Tests
 ```

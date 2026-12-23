@@ -1,6 +1,6 @@
 """Synthetic test images for the Phase-7 attachment tests.
 
-Only synthetic images are used until Phase 7.4 (concept "Umsetzung"). Pillow
+The tests never use real images. Pillow
 cannot write some PNG variants we must handle (16-bit RGB, low-bit grey with
 tRNS), so :func:`raw_png` builds PNG files chunk by chunk.
 """

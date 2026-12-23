@@ -229,8 +229,8 @@ Upload-Zeitpunkt, dann ID.
 
 ## Umsetzung in Teilphasen
 
-Je Teilphase ein Branch und ein PR. Bis Ende 7.4 nur synthetische Testbilder:
-Vorher fehlen Löschweg oder Backup.
+Je Teilphase ein Branch und ein PR. Bis zur Freigabe durch Lera (nach 7.4) nur
+synthetische Testbilder: Vorher fehlen Löschweg oder Backup.
 
 ### 7.1 – Upload und Abruf (mit Go/No-go)
 
@@ -345,19 +345,42 @@ Clients lesbar im Journal steht.
 
 ### 7.4 – Backup, Restore, Freigabe
 
-**Heute würden Bilder nicht gesichert:** Laut Runbook nimmt Borg nur den
-DB-Snapshot und einzelne Dateien auf, nicht `/opt/bramble/data`.
+Auftrag `#1948`, Entscheidungen `#1954`. Runbook: `docs/deployment.md`,
+Abschnitt 8. Vorher nahm Borg nur den DB-Snapshot und einzelne Dateien auf, keine
+Bilder.
 
-- Borg-Pfadliste um `/opt/bramble/data/attachments` ergänzen (Host-Script, Lera).
+**Backup**
+
+- Borg sichert zusätzlich `/opt/bramble/data/attachments` (Host-Script, Lera).
 - Reihenfolge: erst DB-Snapshot, dann Dateien. Ein Upload dazwischen ergibt nur
   eine überzählige Datei. Ein Löschen dazwischen lässt einen Verweis ohne Datei
-  zurück; der Abruf meldet das sauber.
-- Neu: `scripts/verify_attachments.py` prüft je Anhang Datei, Hash und
-  dekodierbares PNG, meldet verwaiste Dateien und ändert nichts.
-- Restore-Test: DB und Bilder aus dem Archiv holen, Prüfskript darüber laufen
-  lassen.
-- `docs/deployment.md`, `README.md`, `docs/ai-client-setup.md`,
-  `docs/connector-setup.de.md` aktualisieren.
+  zurück; der Abruf meldet das sauber, das Prüfskript wertet es als Fehler.
+- Lücke aus Phase 6 geschlossen: `oauth-owner.json`, `oauth.env` und die
+  systemd-Drop-ins kommen ins Backup. `oauth.db` bewusst nicht: Ein alter Stand
+  könnte widerrufene Tokens und Schreib-Grants zurückbringen.
+
+**`scripts/verify_attachments.py`** prüft eine DB gegen ein Bildverzeichnis und
+ändert nichts, auch keine SQLite-Begleitdateien.
+
+| Befund | Wertung |
+| --- | --- |
+| Datei fehlt oder ist unlesbar; SHA-256 oder Größe falsch | Fehler |
+| PNG nicht dekodierbar; Maße oder Modus falsch | Fehler |
+| Eintrag zu `entry_id` oder `deletion_entry_id` fehlt | Fehler |
+| Datei ohne Zeile; Datei eines gelöschten Anhangs; Rest `.deleted`/`.tmp` | Warnung |
+
+Exit 0 = ok, 1 = Fehler (mit `--strict` auch Warnungen), 2 = Prüfung nicht
+möglich, auch bei fehlender Tabelle oder fehlendem Verzeichnis.
+
+**Restore:** Ein Backup bringt später gelöschte Bilder zurück, der Lösch-Eintrag
+fehlt dann. Das Runbook lässt diese Löschungen wiederholen, bevor der MCP-Server
+wieder startet.
+
+**Freigabe** echter Bilder durch Lera erst, wenn die Bilder nachweislich im
+Borg-Archiv liegen, der Restore-Test Exit 0 ergibt und die Nachtests aus `#1905`
+und `#1908` erledigt sind. Der Flag-Default im Repo bleibt `false`.
+
+**Nicht in 7.4:** automatischer Restore, Verschlüsselung at rest, neue Tools.
 
 ## Tests
 
@@ -408,21 +431,23 @@ DB-Snapshot und einzelne Dateien auf, nicht `/opt/bramble/data`.
 4. 7.3: neue Unit `bramble-admin.service` einspielen (`BRAMBLE_ATTACHMENTS_DIR`),
    `daemon-reload`, `bramble` und `bramble-admin` neu starten. Schritte und
    Livetest: `docs/deployment.md`, Abschnitt 6c.
-5. 7.4: Borg-Script ergänzen, Backup, Restore-Test. **Erst danach** Flag
-   dauerhaft an und echte Bilder.
+5. 7.4: Borg-Script ergänzen, Backup, Restore-Test, Nachtests. **Erst danach**
+   Flag dauerhaft an und echte Bilder. Schritte: `docs/deployment.md`, Abschnitt 8.
 
 **Rollback:** Flag aus. Tabelle und Dateien bleiben, Einträge bleiben lesbar.
 
 ## Definition of Done
 
-- [ ] Livetest 7.1 mit Go, Ergebnis im Journal
-- [ ] Pixelvergleich Upload gegen Download auf dem Produktivserver bestanden
-- [ ] Kette CC-Upload → Eintrag → Abruf in Claude-App und ChatGPT gezeigt
+- [x] Livetest 7.1 mit Go, Ergebnis im Journal (`#1900`)
+- [x] Pixelvergleich Upload gegen Download auf dem Produktivserver bestanden
+  (`#1899`, `#1914`)
+- [ ] Kette CC-Upload → Eintrag → Abruf in Claude-App (gezeigt, `#1915`) und
+  ChatGPT (offen)
 - [ ] Handy-Upload an einen Eintrag gezeigt
-- [ ] Löschen gezeigt: Bild weg, Markierung und Lösch-Eintrag vorhanden
+- [x] Löschen gezeigt: Bild weg, Markierung und Lösch-Eintrag vorhanden (`#1947`)
 - [ ] Restore-Test mit Bildern bestanden
-- [ ] Probe-Code entfernt, Guide-Version erhöht, Doku aktuell
-- [ ] Volle Suite und ruff grün, Journal je Teilphase
+- [x] Probe-Code entfernt, Guide-Version erhöht (`#1911`), Doku aktuell
+- [x] Volle Suite und ruff grün, Journal je Teilphase
 
 ## Restrisiken
 

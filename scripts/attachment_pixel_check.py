@@ -49,7 +49,8 @@ Usage
     with the server's Pillow major version: other decoders may round
     differently.
 
-Only synthetic images: real images are allowed only after Phase 7.4.
+The live tests use synthetic images only. Real images need the release in
+docs/deployment.md (8d) and must not show secrets or private data.
 """
 
 from __future__ import annotations
