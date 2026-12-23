@@ -17,11 +17,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from bramble.admin_i18n_attachments import ATTACHMENT_STRINGS
+
 DEFAULT_LANGUAGE = "en"
 SUPPORTED_LANGUAGES: tuple[str, ...] = ("en", "de")
 
 # key -> {language -> text}. English is authoritative; German is the option.
 _STRINGS: dict[str, dict[str, str]] = {
+    **ATTACHMENT_STRINGS,
     # Navigation / chrome
     "nav_main": {"en": "Main navigation", "de": "Hauptnavigation"},
     "nav_dashboard": {"en": "Dashboard", "de": "Dashboard"},

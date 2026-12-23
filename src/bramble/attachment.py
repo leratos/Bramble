@@ -16,7 +16,8 @@ class Attachment:
 
     Lifecycle (concept "Datenmodell"): *unbound* (``entry_id is None``) ->
     *bound* -> *deleted*; there is no way back. Uploads start unbound,
-    ``JournalDB.append`` binds them (7.2), deletion arrives in 7.3.
+    ``JournalDB.append`` binds them (7.2), and only the admin UI deletes them
+    (7.3). An unbound upload has no *deleted* state: its row is removed.
     """
 
     id: str
@@ -43,6 +44,14 @@ class Attachment:
     @property
     def is_deleted(self) -> bool:
         return self.deleted_at is not None
+
+    @property
+    def state(self) -> str:
+        """``deleted``, ``bound`` or ``unbound``."""
+
+        if self.is_deleted:
+            return "deleted"
+        return "bound" if self.is_bound else "unbound"
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Attachment:

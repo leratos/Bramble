@@ -16,7 +16,7 @@ from bramble.admin_config import (
     ENV_ADMIN_TIME_ZONE,
     AdminConfig,
 )
-from bramble.server_config import ENV_DB_PATH, ENV_TOKENS_FILE
+from bramble.server_config import ENV_ATTACHMENTS_DIR, ENV_DB_PATH, ENV_TOKENS_FILE, ServerConfig
 
 
 class TestAdminConfigConstruction:
@@ -129,3 +129,36 @@ class TestAdminConfigFromSources:
     def test_rejects_public_host_from_env(self) -> None:
         with pytest.raises(ValueError, match="loopback"):
             AdminConfig.from_sources(argv=[], env={ENV_ADMIN_HOST: "0.0.0.0"})
+
+
+class TestAttachmentsDir:
+    def test_default_and_env_match_the_mcp_server(self) -> None:
+        assert (
+            AdminConfig.from_sources([], {}).attachments_dir
+            == ServerConfig.from_sources([], {}).attachments_dir
+        )
+        env = {ENV_ATTACHMENTS_DIR: "/srv/images"}
+        assert AdminConfig.from_sources([], env).attachments_dir == Path("/srv/images")
+        assert ServerConfig.from_sources([], env).attachments_dir == Path("/srv/images")
+
+    def test_cli_wins(self) -> None:
+        cfg = AdminConfig.from_sources(
+            ["--attachments-dir", "/cli"], {ENV_ATTACHMENTS_DIR: "/env"}
+        )
+        assert cfg.attachments_dir == Path("/cli")
+
+    def test_rejects_non_path(self) -> None:
+        with pytest.raises(TypeError, match="attachments_dir"):
+            AdminConfig(db_path=Path("x.db"), attachments_dir="x")  # type: ignore[arg-type]
+
+    def test_systemd_units_use_the_same_directory(self) -> None:
+        deploy = Path(__file__).parent.parent / "deploy"
+        lines = [
+            [
+                line
+                for line in (deploy / unit).read_text(encoding="utf-8").splitlines()
+                if line.startswith(f"Environment={ENV_ATTACHMENTS_DIR}=")
+            ]
+            for unit in ("bramble.service", "bramble-admin.service")
+        ]
+        assert len(lines[0]) == 1 and lines[0] == lines[1]

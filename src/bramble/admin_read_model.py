@@ -7,7 +7,8 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from bramble.journal_db import JournalDB
+from bramble.attachment import Attachment
+from bramble.journal_db import JournalDB, attachments_by_entry_id
 from bramble.journal_digest import JournalDigest
 from bramble.journal_entry import JournalEntry, JournalEntryLink
 from bramble.project_summary import ProjectSummary
@@ -295,12 +296,14 @@ def _rows_to_entries(
     tags_by_entry_id = _tags_by_entry_id(conn, entry_ids)
     links_by_entry_id = _outgoing_links_by_entry_id(conn, entry_ids)
     backlinks_by_entry_id = _incoming_links_by_entry_id(conn, entry_ids)
+    attachment_map = attachments_by_entry_id(conn, entry_ids)
     return [
         _row_to_entry(
             row,
             tags=tags_by_entry_id.get(row["id"], ()),
             links=links_by_entry_id.get(row["id"], ()),
             backlinks=backlinks_by_entry_id.get(row["id"], ()),
+            attachments=attachment_map.get(row["id"], ()),
         )
         for row in rows
     ]
@@ -312,6 +315,7 @@ def _row_to_entry(
     tags: tuple[str, ...] = (),
     links: tuple[JournalEntryLink, ...] = (),
     backlinks: tuple[JournalEntryLink, ...] = (),
+    attachments: tuple[Attachment, ...] = (),
 ) -> JournalEntry:
     return JournalEntry.from_row(
         id=row["id"],
@@ -327,6 +331,7 @@ def _row_to_entry(
         tags=tags,
         links=links,
         backlinks=backlinks,
+        attachments=attachments,
     )
 
 

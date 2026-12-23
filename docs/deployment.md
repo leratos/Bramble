@@ -337,12 +337,56 @@ journalctl -u bramble --since "10 min ago" | grep "/attachments/"
 #   erwartet: nur "/attachments/u/<redacted>" bzw. "/attachments/d/<redacted>"
 ```
 
-**Bis Phase 7.4 nur synthetische Testbilder** (Löschweg und Backup fehlen
+**Bis Phase 7.4 nur synthetische Testbilder** (Backup und Restore-Test fehlen
 noch; Borg sichert `/opt/bramble/data/attachments` bisher nicht). Nach dem
 Livetest das Flag wieder auf `false` setzen und neu starten. Rollback: Flag
 aus; Tabelle und Dateien bleiben, Einträge bleiben lesbar. Ungebundene
-Uploads entfernt der Server nach 24 Stunden selbst. Testprotokoll:
+Uploads entfernt der Server nach 24 Stunden selbst, aber nur mit Flag an. Testprotokoll:
 [`docs/concepts/phase-7-1-livetest.md`](concepts/phase-7-1-livetest.md).
+
+### 6c. Bilder in der Admin-UI anzeigen und löschen (Phase 7.3)
+
+Die Admin-UI braucht dasselbe Bildverzeichnis wie der MCP-Server. Überschreibt
+ein Drop-in von `bramble` den Wert `BRAMBLE_ATTACHMENTS_DIR`, muss
+`bramble-admin` denselben Wert bekommen.
+
+```sh
+cd /opt/bramble
+sudo -u bramble git pull
+sudo -u bramble /opt/bramble/.venv/bin/pip install .   # neue Templates
+sudo cp deploy/bramble-admin.service /etc/systemd/system/bramble-admin.service
+sudo systemctl daemon-reload
+sudo systemctl restart bramble bramble-admin
+systemctl show bramble bramble-admin -p Environment | tr ' ' '\n' | grep ATTACHMENTS_DIR
+#   erwartet: zweimal derselbe Pfad
+journalctl -u bramble-admin -n 30 --no-pager
+```
+
+Anzeigen und Löschen funktionieren auch mit `BRAMBLE_ENABLE_ATTACHMENTS=false`.
+Nginx bleibt unverändert: Die Admin-UI ist weiter nur per SSH-Tunnel erreichbar.
+
+Livetest (Lera), mit dem Testbild `att_ba7cc8a3f1346a69` aus `#1914`:
+
+1. `/projects/bramble/attachments`: Beide Bilder aus `#1914` sind da und lassen
+   sich aufklappen.
+2. „Bild löschen …“ bei `att_ba7cc8a3f1346a69`, Begründung eingeben, löschen.
+3. Übersicht zeigt „gelöscht“ mit der Nummer des Lösch-Eintrags. Im Journal steht
+   eine neue `notiz` mit Link auf `#1914`.
+4. Auf dem Server ist die Datei weg (`<sha256>` steht im Audit-Eintrag):
+
+   ```sh
+   sudo -u bramble sqlite3 /opt/bramble/data/bramble.db \
+       "SELECT details_json FROM admin_audit_events ORDER BY id DESC LIMIT 1"
+   ls /opt/bramble/data/attachments/<sha[0:2]>/<sha256>.png   # erwartet: fehlt
+   ```
+
+5. Im MCP-Client meldet `journal_read` das Bild mit `deleted: true`. Soll auch
+   `journal_attachment_get` geprüft werden (`status: deleted`), muss das Flag
+   dafür kurz an sein.
+
+Eine Meldung über einen Dateirest heißt: Das Bild ist nicht mehr abrufbar, eine
+umbenannte Datei (`.<sha256>.png.….deleted`) liegt aber noch im Verzeichnis.
+Ursache im Log beheben und `bramble-admin` neu starten; der Start räumt sie weg.
 
 ---
 

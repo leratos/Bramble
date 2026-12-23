@@ -220,8 +220,9 @@ actual renders, error screenshots). Upload, retrieval (7.1) and binding to
 entries (7.2) sit behind `BRAMBLE_ENABLE_ATTACHMENTS` (**off by default**).
 Flag off = the two attachment tools and the `/attachments/` routes are missing,
 Pillow is never imported and `journal_append` refuses a non-empty
-`attachments` list; references on existing entries stay readable. Admin
-deletion follows in 7.3, backup in 7.4. Until 7.4 only synthetic test images.
+`attachments` list; references on existing entries stay readable. Images
+can be deleted in the [admin UI](#admin-ui) only; backup follows in 7.4. Until
+7.4 only synthetic test images.
 Concept:
 [`docs/concepts/phase-7-image-attachments.md`](docs/concepts/phase-7-image-attachments.md).
 
@@ -282,10 +283,19 @@ Then:
 ```bash
 bramble-admin --db ./data/bramble.db \
     --admin-secret-file ./secrets/admin-ui.json \
-    --tokens-file ./secrets/tokens.json
+    --tokens-file ./secrets/tokens.json \
+    --attachments-dir ./data/attachments
 ```
 
+`--attachments-dir` (env `BRAMBLE_ATTACHMENTS_DIR`) must be the same directory as
+for `bramble-server`.
+
 The UI shows a dashboard, project list, project view and project search.
+Entries show their images, and `/projects/<project>/attachments` lists all images
+of a project with the storage used. An image can be deleted there with a
+mandatory reason: a bound image leaves its description and a linked `notiz` entry
+behind, an unbound upload only an audit event. This works independently of
+`BRAMBLE_ENABLE_ATTACHMENTS`; there is no MCP tool for deletion.
 Timestamps stay UTC in the database but are formatted in the admin UI with
 the display time zone (`--time-zone`, env `BRAMBLE_ADMIN_TIME_ZONE`, default
 `Europe/Berlin`), without seconds. The UI is English by default; pass

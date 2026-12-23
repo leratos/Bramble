@@ -160,7 +160,9 @@ CREATE INDEX IF NOT EXISTS idx_attachments_sha
     ON journal_attachments(sha256);
 ```
 
-Zustände: *ungebunden* → *gebunden* → *gelöscht*. Kein Rückweg.
+Zustände: *ungebunden* → *gebunden* → *gelöscht*. Kein Rückweg. Ungebundene
+Bilder kennen den Zustand *gelöscht* nicht: Ihre Zeile wird hart entfernt, durch
+das Aufräumen nach 24 Stunden oder über die Admin-UI (`#1916`).
 
 Dateien: `/opt/bramble/data/attachments/<sha[0:2]>/<sha256>.png`, Modus 0640.
 Der Ort liegt in den `ReadWritePaths` beider Units.
@@ -290,19 +292,56 @@ eigenes Tool. Kann Codex nicht per `curl` hochladen, nutzt Lera den Link.
 
 ### 7.3 – Admin-UI: Anzeigen und Löschen
 
-- `admin_app.py`: `GET /attachments/{id}` (nur mit Session) und
-  `POST /attachments/{id}/delete` (Session, CSRF, Pflichtbegründung, Audit).
-- `admin_config.py`: `attachments_dir`; `deploy/bramble-admin.service` ergänzen.
-- `templates/admin/project.html`: Bilder je Eintrag. Die CSP erlaubt
-  `img-src 'self'` bereits.
-- Löschen in einer Transaktion: Anhang markieren, `notiz` mit Begründung und Link
-  `adds_context_to` auf den Ursprungseintrag schreiben, Datei entfernen, falls
-  nicht mehr referenziert. Schlägt das Entfernen fehl, wird alles
-  zurückgerollt und der Fehler angezeigt. Eine bereits fehlende Datei gilt als
-  entfernt, damit ein wiederholter Versuch nicht hängen bleibt.
+Auftrag `#1916`, Entscheidungen `#1918`. Unabhängig vom Feature-Flag des
+MCP-Servers. Der Admin-Prozess lädt kein Pillow. Im MCP-Server gibt es weiterhin
+kein Lösch-Tool.
 
-Die Beschreibung bleibt nach dem Löschen stehen. Borg hält die Datei bis zum
-Ende der Aufbewahrungsfrist; das steht im Löschdialog.
+**Neu in `src/bramble/`**
+
+- `attachment_deleter.py` – `AttachmentDeleter`: Löschen und Aufräumen
+- `attachment_deletion.py`, `attachment_deletion_refused.py` – Ergebnis, Ablehnung
+- `admin_attachment_routes.py` – `AdminAttachmentRoutes`
+- `admin_attachment_read_model.py`, `admin_attachment_page.py` – Übersicht
+- `admin_web.py`, `admin_context.py` – aus `admin_app.py` herausgelöste Helfer
+- `admin_i18n_attachments.py`, `templates/admin/_attachments.html`,
+  `attachments.html`, `attachment_delete.html`
+
+| Route | Zweck |
+| --- | --- |
+| `GET /projects/{project}/attachments` | Übersicht: Zustandsfilter, Kontingent, 50 je Seite |
+| `GET /attachments/{id}` | gespeichertes PNG, `no-store`; fehlende Datei → 404 mit Meldung |
+| `GET /attachments/{id}/delete` | Bestätigungsseite |
+| `POST /attachments/{id}/delete` | Löschen: Session, CSRF, Begründung (1 bis 1000 Zeichen) |
+
+**Anzeigen:** Projektseite und globale Suche zeigen Bilder je Eintrag in einem
+`<details>` mit `loading="lazy"`, ohne Skript. Gelöschte Bilder erscheinen nur
+als Text mit der Nummer des Lösch-Eintrags. Dashboard und „Offene Punkte“
+zeigen keine Bilder. Eine Einzelansicht für Einträge gibt es nicht, Verweise
+sind daher Text (`#<id>`).
+
+**Löschen**, alles in einer `BEGIN IMMEDIATE`-Transaktion:
+
+1. Zustand prüfen. Weicht er von der Bestätigungsseite ab oder ist das Bild schon
+   gelöscht → 409. Zeile nicht mehr vorhanden → 404.
+2. Bildverzeichnis prüfen. Fehlt es, wird abgelehnt: Bei falschem Pfad gälte sonst
+   jedes Bild als „Datei fehlt bereits“.
+3. Nutzt kein anderer nicht gelöschter Anhang die Datei, wird sie umbenannt. Eine
+   fehlende Datei gilt als entfernt und wird vermerkt.
+4. Gebunden: `notiz` mit Begründung, Attachment-ID und Link `adds_context_to`
+   schreiben, dann `deleted_at` und `deletion_entry_id` setzen. Ungebunden: Zeile
+   löschen, kein Journal-Eintrag.
+5. Audit-Eintrag mit Projekt, SHA-256 und Begründung schreiben, dann COMMIT.
+6. Umbenannte Datei endgültig löschen.
+
+Bei einem Fehler bis zum COMMIT wird die Datei zurückbenannt und alles
+zurückgerollt. Scheitert erst Schritt 6, ist das Bild nicht mehr abrufbar, aber
+ein Dateirest bleibt; das wird angezeigt und auditiert. Beim Start der Admin-UI
+werden Reste entfernt oder, nach einem Absturz vor dem COMMIT, zurückbenannt.
+
+Die Bestätigungsseite nennt andere Anhänge mit derselben Datei. Sie weist darauf
+hin, dass das Löschen endgültig ist, dass Backups und bereits abgerufene Kopien
+bleiben und dass die Begründung bei gebundenen Bildern dauerhaft und für alle
+Clients lesbar im Journal steht.
 
 ### 7.4 – Backup, Restore, Freigabe
 
@@ -349,6 +388,8 @@ DB-Snapshot und einzelne Dateien auf, nicht `/opt/bramble/data`.
 - Rate-Limit greift auf den Routen; kein `auth_failed`, kein Ticket im Log
 - Body größer als erlaubt, auch ohne `Content-Length`
 - Admin-Löschen ohne Session, CSRF oder Begründung
+- Admin-Löschen gegen gleichzeitiges Binden, Hochladen und Aufräumen; Rollback bei
+  Datei- und Datenbankfehlern
 
 **Ergebnis und Regression**
 
@@ -364,7 +405,9 @@ DB-Snapshot und einzelne Dateien auf, nicht `/opt/bramble/data`.
 2. 7.1: nginx-Location in Plesk ergänzen, Flag und Basis-URL im Drop-in setzen,
    `daemon-reload`, Neustart, Livetest. Danach Flag wieder aus.
 3. 7.2: Alten Probe-Eintrag aus dem Drop-in entfernen.
-4. 7.3: auch `bramble-admin` neu starten.
+4. 7.3: neue Unit `bramble-admin.service` einspielen (`BRAMBLE_ATTACHMENTS_DIR`),
+   `daemon-reload`, `bramble` und `bramble-admin` neu starten. Schritte und
+   Livetest: `docs/deployment.md`, Abschnitt 6c.
 5. 7.4: Borg-Script ergänzen, Backup, Restore-Test. **Erst danach** Flag
    dauerhaft an und echte Bilder.
 

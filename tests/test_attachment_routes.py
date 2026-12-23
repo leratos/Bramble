@@ -18,12 +18,16 @@ import httpx
 import pytest
 from fastmcp.server.auth.auth import MultiAuth
 
+from bramble.admin_audit import AdminAuditLog
 from bramble.admin_auth import hash_admin_password
+from bramble.attachment_deleter import AttachmentDeleter
 from bramble.attachment_limits import AttachmentLimits
 from bramble.attachment_routes import SECURITY_HEADERS
+from bramble.attachment_store import AttachmentStore
 from bramble.attachment_ticket_store import _hash as _ticket_hash
 from bramble.auth_validator import AUTH_FAILED_EVENT, AuthValidator
 from bramble.journal_db import JournalDB
+from bramble.journal_entry import JournalEntry
 from bramble.journal_mcp_server import JournalMCPServer
 from bramble.oauth_config import OAuthConfig
 from bramble.oauth_owner_gate import build_owner_gate
@@ -322,6 +326,37 @@ class TestDownload:
         assert decode(resp.content).tobytes() == image.tobytes()
         again = await static.request("GET", f"/attachments/d/{download}")
         assert again.status_code == 404
+
+    @pytest.mark.parametrize("bound", [True, False])
+    @pytest.mark.parametrize("shared", [True, False])
+    async def test_download_link_is_dead_after_admin_deletion(
+        self, static: _Harness, db: JournalDB, tmp_path: Path, bound: bool, shared: bool
+    ) -> None:
+        _image, data = _png("RGB", (8, 8))
+        for _ in range(2 if shared else 1):
+            await static.request("POST", f"/attachments/u/{static.issue()}", files=_files(data))
+        attachment_id = "att_0000000000000000"
+        if bound:
+            db.append(
+                JournalEntry(project="bramble", status="notiz", content="x"),
+                attachment_ids=[attachment_id],
+            )
+        download = static.tickets().issue_download(
+            attachment_id=attachment_id, project="bramble"
+        )
+        audit = AdminAuditLog(db)
+        audit.initialize()
+        store = AttachmentStore(db.db_path, tmp_path / "att")
+        AttachmentDeleter(store, audit, lambda key: key).delete(
+            attachment_id,
+            expected_state="bound" if bound else "unbound",
+            reason="r",
+            actor="admin",
+        )
+        resp = await static.request("GET", f"/attachments/d/{download}")
+        assert resp.status_code == 404
+        # The file itself survives while the second attachment uses it.
+        assert len(list((tmp_path / "att").rglob("*.png"))) == (1 if shared else 0)
 
     async def test_head_does_not_consume_download_link(self, static: _Harness) -> None:
         token = static.issue()

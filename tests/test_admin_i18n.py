@@ -8,6 +8,7 @@ from bramble.admin_i18n import (
     make_translator,
     normalize_language,
 )
+from bramble.admin_i18n_attachments import ATTACHMENT_STRINGS
 
 
 def test_english_is_the_default_language() -> None:
@@ -35,3 +36,10 @@ def test_translator_returns_key_for_unknown_key() -> None:
 
 def test_unsupported_language_falls_back_to_english() -> None:
     assert make_translator("fr")("nav_projects") == "Projects"
+
+
+def test_attachment_strings_are_complete_and_merged() -> None:
+    for key, texts in ATTACHMENT_STRINGS.items():
+        assert set(texts) == set(SUPPORTED_LANGUAGES), key
+        assert all(text.strip() for text in texts.values()), key
+        assert make_translator("de")(key) == texts["de"]
