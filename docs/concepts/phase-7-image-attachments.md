@@ -1,6 +1,7 @@
 # Phase 7 – Bild-Anhänge im Journal
 
-Status: **freigegeben durch Lera** (2026-12-22, Autor cd).
+Status: **umgesetzt**, Teilphasen 7.0 bis 7.4. Konzept freigegeben durch Lera
+(2026-12-22, Autor cd), echte Bilder freigegeben am 2026-12-23 (`#1968`).
 
 Journal: Idee `bramble#1844`, Kompatibilität `#1845`, Entscheidungen `#1847`,
 Client-Test 7.0 `#1863`–`#1869`, Entscheidung Pixelgenauigkeit `#1871`,
@@ -378,7 +379,7 @@ wieder startet.
 
 **Freigabe** echter Bilder durch Lera erst, wenn die Bilder nachweislich im
 Borg-Archiv liegen, der Restore-Test Exit 0 ergibt und die Nachtests aus `#1905`
-und `#1908` erledigt sind. Der Flag-Default im Repo bleibt `false`.
+und `#1908` erledigt sind. Erteilt am 2026-12-23 (`#1968`). Der Flag-Default im Repo bleibt `false`.
 
 **Nicht in 7.4:** automatischer Restore, Verschlüsselung at rest, neue Tools.
 
@@ -441,11 +442,11 @@ und `#1908` erledigt sind. Der Flag-Default im Repo bleibt `false`.
 - [x] Livetest 7.1 mit Go, Ergebnis im Journal (`#1900`)
 - [x] Pixelvergleich Upload gegen Download auf dem Produktivserver bestanden
   (`#1899`, `#1914`)
-- [ ] Kette CC-Upload → Eintrag → Abruf in Claude-App (gezeigt, `#1915`) und
-  ChatGPT (offen)
-- [ ] Handy-Upload an einen Eintrag gezeigt
+- [x] Kette CC-Upload → Eintrag → Abruf in Claude-App (`#1915`) und ChatGPT
+  (dort mit einem am Handy hochgeladenen, von CC gebundenen Bild, `#1967`)
+- [x] Handy-Upload an einen Eintrag gezeigt (`#1961`)
 - [x] Löschen gezeigt: Bild weg, Markierung und Lösch-Eintrag vorhanden (`#1947`)
-- [ ] Restore-Test mit Bildern bestanden
+- [x] Restore-Test mit Bildern bestanden (`#1960`)
 - [x] Probe-Code entfernt, Guide-Version erhöht (`#1911`), Doku aktuell
 - [x] Volle Suite und ruff grün, Journal je Teilphase
 

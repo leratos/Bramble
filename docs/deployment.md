@@ -337,9 +337,10 @@ journalctl -u bramble --since "10 min ago" | grep "/attachments/"
 #   erwartet: nur "/attachments/u/<redacted>" bzw. "/attachments/d/<redacted>"
 ```
 
-**Bis zur Freigabe (Abschnitt 8d) nur synthetische Testbilder** und das Flag nach
-jedem Test wieder auf `false`. Danach sind echte Bilder erlaubt, aber keine mit
-Secrets oder privaten Daten. Rollback: Flag
+**Echte Bilder sind auf diesem Server seit 2026-12-23 freigegeben** (`#1968`), das
+Flag bleibt an. Keine Bilder mit Secrets oder privaten Daten. Auf einem neuen
+Server gilt zuerst die Checkliste in Abschnitt 8d: bis dahin nur synthetische
+Testbilder und das Flag nach jedem Test wieder auf `false`. Rollback: Flag
 aus; Tabelle und Dateien bleiben, Einträge bleiben lesbar. Ungebundene
 Uploads entfernt der Server nach 24 Stunden selbst, aber nur mit Flag an. Testprotokoll:
 [`docs/concepts/phase-7-1-livetest.md`](concepts/phase-7-1-livetest.md).
@@ -631,8 +632,9 @@ gleich sein). Warnungen über Dateien ohne Zeile sind nach einem Upload während
 Backups normal. Danach das ausgegebene Testverzeichnis löschen: Es enthält das
 ganze Journal.
 
-Bisher verifiziert ist nur die DB ohne Bilder (2026-05-26,
-`server-2026-05-26_20:39`).
+Verifizierter Lauf am 2026-12-23 gegen `server-2026-12-23_21:59` (`#1960`):
+6 Anhänge, 5 Dateien, 0 Fehler, 0 Warnungen, Exit 0; `integrity_check` → `ok`,
+beide Counts `1957`. Der Restore im Ernstfall (8c) ist noch nicht geprobt.
 
 ### 8c. Restore im Ernstfall (DB plus Bilder)
 
@@ -711,12 +713,13 @@ Löschungen wiederholt sind.
 ### 8d. Freigabe echter Bilder (Lera)
 
 Erst wenn alle Punkte belegt sind, das Flag dauerhaft einschalten (Abschnitt 6b)
-und die Freigabe als `notiz` ins Journal schreiben:
+und die Freigabe als `notiz` ins Journal schreiben. Für diesen Server erteilt am
+2026-12-23 (`#1968`):
 
-- [ ] Bilder liegen im Borg-Archiv
+- [x] Bilder liegen im Borg-Archiv
       (`borg list "$BORG_REPO::<archive>" opt/bramble/data/attachments`)
-- [ ] Restore-Test nach 8b: Prüfskript mit Exit 0 und mindestens einem Bild
-- [ ] Nachtests aus `#1905` und `#1908` erledigt
+- [x] Restore-Test nach 8b: Prüfskript mit Exit 0 und mindestens einem Bild
+- [x] Nachtests aus `#1905` und `#1908` erledigt
       ([Liste](concepts/phase-7-1-livetest.md))
 
 Auch danach gilt: keine Bilder mit Secrets, Tokens oder privaten Daten.

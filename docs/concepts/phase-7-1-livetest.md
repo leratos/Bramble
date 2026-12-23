@@ -1,12 +1,13 @@
 # Phase 7.1 – Livetest Bild-Upload und Abruf
 
-Status: **bestanden, GO für 7.2** (2026-12-23, `#1900`; offene Nachtests: `#1905`,
-`#1908`). Grundlage:
+Status: **bestanden, GO für 7.2** (2026-12-23, `#1900`); Nachtests
+bestanden (2026-12-23, `#1967`). Grundlage:
 [`phase-7-image-attachments.md`](phase-7-image-attachments.md), Abschnitt 7.1.
 Journal: Auftrag `bramble#1874`, Start `#1876`, Ergebnisse `#1899` und `#1900`.
 
 Der Test entscheidet über 7.2 (Go/No-go). **Nur synthetische Testbilder**,
-echte Bilder erst nach der Freigabe (`docs/deployment.md`, Abschnitt 8d).
+echte Bilder erst nach der Freigabe (`docs/deployment.md`, Abschnitt 8d; erteilt
+am 2026-12-23, `#1968`).
 
 ## Vorbereitung (Server)
 
@@ -86,19 +87,19 @@ kein Link-Geheimnis und kein `auth_failed`.
 | Test | Weg | Ergebnis | Bemerkung |
 | --- | --- | --- | --- |
 | A Upload per `curl` | Claude Code | bestanden | 3 PNG, SHA-256 gleich; zweiter Upload auf denselben Link 404 (`#1899`) |
-| A Upload per `curl` | Codex | nicht getestet, vor Freigabe 7.4 nachholen | |
+| A Upload per `curl` | Codex | bestanden | HTTP 200, Pixel identisch (`#1963`) |
 | B Upload im Browser | Handy | bestanden | `att_53ef6aaee2883de7`, neu kodiert (12503 → 12719 B), Pixel identisch |
-| B Upload im Browser | PC | nicht getestet, vor Freigabe 7.4 nachholen | |
+| B Upload im Browser | PC | bestanden | Pixel identisch (`#1967`) |
 | C Bild plus Text-Block | Claude-App | bestanden | Code, Formen, Farben, Positionen und Metadaten korrekt |
 | C Bild plus Text-Block | Claude mobil | bestanden | wie Claude-App |
 | C Bild plus Text-Block | Claude Code | bestanden | wie Claude-App |
 | C Bild plus Text-Block | ChatGPT | bestanden | wie Claude-App |
-| C Bild plus Text-Block | Codex | nicht getestet, vor Freigabe 7.4 nachholen | |
+| C Bild plus Text-Block | Codex | bestanden | wie Claude-App (`#1964`) |
 | D Original > 1568 px | Claude-App | bestanden | Datei per SHA-256 geprüft |
-| D Original > 1568 px | Claude mobil | nicht getestet, vor Freigabe 7.4 nachholen | mit `make longcode` |
+| D Original > 1568 px | Claude mobil | Code richtig | Vorschau ebenfalls richtig, volle Auflösung daher nicht belegt (`#1967`) |
 | D Original > 1568 px | Claude Code | bestanden | `pixel_exact: true`, Gitterlinien rechts sichtbar (`#1899`) |
-| D Original > 1568 px | ChatGPT | nicht getestet, vor Freigabe 7.4 nachholen | mit `make longcode` |
-| D Original > 1568 px | Codex | nicht getestet, vor Freigabe 7.4 nachholen | mit `make longcode` |
+| D Original > 1568 px | ChatGPT | Code richtig | Vorschau ebenfalls richtig, volle Auflösung daher nicht belegt (`#1967`) |
+| D Original > 1568 px | Codex | Code richtig | ein Zeichen unsicher, per `crop` bestätigt; Vorschau mit einem falschen Zeichen (`#1965`, `#1966`) |
 | E Pixelvergleich Alpha | Skript | bestanden | 900x900 RGBA identisch; zweiter Abruf des Links 404 (`#1899`) |
 | F Log ohne Geheimnis | Server | bestanden | kein Link-Geheimnis, `auth_failed` = 0 |
 
@@ -112,18 +113,20 @@ Projekt abgelehnt.
 liefert. Ob ein Client es vor dem Modell verkleinert, ist nicht belegt; für
 Details `crop` nutzen.
 
-**Nachtests vor der Freigabe 7.4** (`#1905`, `#1908`):
+**Nachtests vor der Freigabe** (`#1905`, `#1908`, Ergebnis `#1967`), soweit nicht
+in der Tabelle:
 
-- alle Zeilen mit „nicht getestet“ in der Tabelle
-- JPEG-Upload mit EXIF-Drehung: `make jpeg`, danach `compare`
-- Test D mit `make longcode`: Das Modell soll bei `view="original"` den kleinen
+- JPEG-Upload mit EXIF-Drehung (`make jpeg`, danach `compare`): bestanden
+  (`#1914`, `#1915`)
+- Falscher Dateityp: HTTP 400. Zu große Datei (5,7 MB): HTTP 413. Der Link bleibt
+  danach gültig.
+- Link nach Ablauf der 10 Minuten: HTTP 404 für Aufruf und Upload
+- Handy-Bild an `#1961` gebunden und in ChatGPT richtig gelesen
+- So lief Test D mit `make longcode`: Das Modell soll bei `view="original"` den kleinen
   Code am rechten Rand nennen. Als Gegenprobe mit einer neuen Karte und
   neuem Chat dieselbe Frage bei `view="preview"`; dort ist er verwaschen. Nur
   „Original richtig, Vorschau nicht“ belegt die volle Auflösung. Liest das
   Modell beides, sagt der Test darüber nichts aus.
-
-Ebenfalls live ungetestet: Ablauf des Links nach 10 Minuten, zu große und
-falsche Dateien.
 
 ## Entscheidung
 
