@@ -28,6 +28,10 @@ Environment=BRAMBLE_ADMIN_PORT=8770
 Environment=BRAMBLE_ADMIN_LOG_LEVEL=INFO
 Environment=BRAMBLE_ADMIN_SECRET_FILE=/opt/bramble/secrets/admin-ui.json
 Environment=BRAMBLE_TOKENS_FILE=/opt/bramble/secrets/tokens.json
+# Same directory as in bramble.service (Phase 7.3: show and delete images,
+# independent of BRAMBLE_ENABLE_ATTACHMENTS). If bramble.service overrides it
+# in a drop-in, override it here as well.
+Environment=BRAMBLE_ATTACHMENTS_DIR=/opt/bramble/data/attachments
 Environment=BRAMBLE_ADMIN_SESSION_IDLE_SECONDS=1800
 Environment=BRAMBLE_ADMIN_SESSION_ABSOLUTE_SECONDS=28800
 Environment=BRAMBLE_ADMIN_LOGIN_MAX_ATTEMPTS=5

@@ -152,6 +152,64 @@ class TestPackageImportSurface:
         assert result.returncode == 0, result.stderr
         assert "ok" in result.stdout
 
+    def test_admin_ui_does_not_load_pillow(self) -> None:
+        # Phase 7.3: the admin process passes stored PNGs through. Exercise
+        # the image, overview and delete paths, not just the import.
+        result = _run(
+            """
+            import sys, tempfile, pathlib, sqlite3
+            import bramble.admin_main
+            from starlette.testclient import TestClient
+            from bramble.admin_app import create_admin_app
+            from bramble.admin_auth import SessionStore
+            from bramble.admin_config import AdminConfig
+            from bramble.attachment_store import AttachmentStore
+            from bramble.journal_db import JournalDB
+            from bramble.normalized_image import NormalizedImage
+            tmp = pathlib.Path(tempfile.mkdtemp())
+            db = JournalDB(tmp / "x.db")
+            db.initialize()
+            store = AttachmentStore(db.db_path, tmp / "att")
+            store.initialize()
+            store.save(
+                attachment_id="att_0000000000000001", project="bramble",
+                description="d", role="actual",
+                image=NormalizedImage(b"png", "ab" * 32, 1, 1, "L", "image/png", False),
+            )
+            class Auth:
+                username = "admin"
+                def verify(self, username, password):
+                    return True
+            client = TestClient(create_admin_app(
+                db, Auth(),
+                config=AdminConfig(
+                    db_path=db.db_path, attachments_dir=tmp / "att",
+                    tokens_file=tmp / "t.json", allowed_hosts=("testserver",),
+                ),
+                sessions=SessionStore(
+                    idle_seconds=60, absolute_seconds=60,
+                    csrf_token_factory=lambda: "c",
+                ),
+            ))
+            client.post("/login", data={"username": "admin", "password": "x"})
+            url = "/attachments/att_0000000000000001"
+            assert client.get(url).content == b"png"
+            assert client.get("/projects/bramble/attachments").status_code == 200
+            assert client.get(url + "/delete").status_code == 200
+            data = {"csrf_token": "c", "state": "unbound", "reason": "r"}
+            assert client.post(url + "/delete", data=data).status_code == 200
+            assert store.get("att_0000000000000001") is None
+            leaked = [
+                m for m in sys.modules
+                if m.split(".")[0] in ("PIL", "fastmcp")
+            ]
+            assert not leaked, leaked
+            print("ok")
+            """
+        )
+        assert result.returncode == 0, result.stderr
+        assert "ok" in result.stdout
+
     def test_attachments_on_loads_pillow_only_then(self) -> None:
         # Sanity check of the probe above: with the flag on, the lazy imports
         # do happen (otherwise the leak test would prove nothing).

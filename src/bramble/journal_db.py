@@ -321,39 +321,14 @@ class JournalDB:
             )
         wanted_attachments = _normalise_attachment_ids(attachment_ids)
 
-        sql = (
-            "INSERT INTO journal_entries "
-            "(project, timestamp, status, phase, title, content, actor, client, source) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-        )
-        params = (
-            entry.project,
-            entry.timestamp_iso(),
-            entry.status.value,
-            entry.phase,
-            entry.title,
-            entry.content,
-            entry.actor,
-            entry.client,
-            entry.source,
-        )
-
         with self._connect() as conn:
             # The first statement is a write, so SQLite's write lock is held
             # before any attachment is checked: a parallel append or
             # AttachmentStore.cleanup_unbound runs entirely before or after.
-            _upsert_project_for_entry(conn, entry.project, entry.timestamp_iso())
-            cursor = conn.execute(sql, params)
-            new_id = cursor.lastrowid
-            if new_id is None or new_id <= 0:
-                # This should not happen with AUTOINCREMENT, but be loud
-                # if SQLite ever surprises us.
-                raise RuntimeError("sqlite did not return a lastrowid")
-            _insert_entry_tags(conn, new_id, entry.tags, entry.timestamp_iso())
-            _insert_entry_links(conn, new_id, entry.links, entry.timestamp_iso())
+            new_id = insert_entry(conn, entry)
             _bind_attachments(conn, new_id, entry.project, wanted_attachments)
             attachments = (
-                _attachments_by_entry_id(conn, [new_id]).get(new_id, ())
+                attachments_by_entry_id(conn, [new_id]).get(new_id, ())
                 if wanted_attachments
                 else ()
             )
@@ -973,14 +948,14 @@ class JournalDB:
         tags_by_entry_id = _tags_by_entry_id(conn, entry_ids)
         links_by_entry_id = _outgoing_links_by_entry_id(conn, entry_ids)
         backlinks_by_entry_id = _incoming_links_by_entry_id(conn, entry_ids)
-        attachments_by_entry_id = _attachments_by_entry_id(conn, entry_ids)
+        attachment_map = attachments_by_entry_id(conn, entry_ids)
         return [
             JournalDB._row_to_entry(
                 row,
                 tags=tags_by_entry_id.get(row["id"], ()),
                 links=links_by_entry_id.get(row["id"], ()),
                 backlinks=backlinks_by_entry_id.get(row["id"], ()),
-                attachments=attachments_by_entry_id.get(row["id"], ()),
+                attachments=attachment_map.get(row["id"], ()),
             )
             for row in rows
         ]
@@ -1169,6 +1144,42 @@ def _migrate_entry_links_relation_check(conn: sqlite3.Connection) -> None:
         "CREATE INDEX IF NOT EXISTS idx_entry_links_to "
         "ON journal_entry_links(to_entry_id)"
     )
+
+
+def insert_entry(conn: sqlite3.Connection, entry: JournalEntry) -> int:
+    """Insert ``entry`` with its tags and links and return the new id.
+
+    The caller owns the transaction. Used by :meth:`JournalDB.append` and by
+    ``AttachmentDeleter``, which writes the deletion entry in the same
+    transaction as the attachment change.
+    """
+
+    timestamp = entry.timestamp_iso()
+    _upsert_project_for_entry(conn, entry.project, timestamp)
+    cursor = conn.execute(
+        "INSERT INTO journal_entries "
+        "(project, timestamp, status, phase, title, content, actor, client, source) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            entry.project,
+            timestamp,
+            entry.status.value,
+            entry.phase,
+            entry.title,
+            entry.content,
+            entry.actor,
+            entry.client,
+            entry.source,
+        ),
+    )
+    new_id = cursor.lastrowid
+    if new_id is None or new_id <= 0:
+        # This should not happen with AUTOINCREMENT, but be loud if SQLite
+        # ever surprises us.
+        raise RuntimeError("sqlite did not return a lastrowid")
+    _insert_entry_tags(conn, new_id, entry.tags, timestamp)
+    _insert_entry_links(conn, new_id, entry.links, timestamp)
+    return new_id
 
 
 def _insert_entry_tags(
@@ -1370,10 +1381,12 @@ def _unbindable_reason(
     return f"is already bound to entry #{row['entry_id']}"
 
 
-def _attachments_by_entry_id(
+def attachments_by_entry_id(
     conn: sqlite3.Connection,
     entry_ids: list[int],
 ) -> dict[int, tuple[Attachment, ...]]:
+    """Load the attachments of many entries in one query (upload order)."""
+
     if not entry_ids:
         return {}
     placeholders = ",".join("?" for _ in entry_ids)

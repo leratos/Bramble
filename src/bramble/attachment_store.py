@@ -14,7 +14,8 @@ Files are written to a temporary name and moved into place with
 
 The table itself is created by :meth:`bramble.journal_db.JournalDB.initialize`.
 Binding an upload to an entry happens in ``JournalDB.append``, in the same
-transaction as the entry.
+transaction as the entry; deleting a stored image is the job of
+``AttachmentDeleter`` (admin UI only).
 """
 
 from __future__ import annotations
@@ -96,7 +97,7 @@ class AttachmentStore:
     # Reads
     # ------------------------------------------------------------------
     def get(self, attachment_id: str) -> Attachment | None:
-        with self._connect() as conn:
+        with self.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM journal_attachments WHERE id = ?", (attachment_id,)
             ).fetchone()
@@ -105,7 +106,7 @@ class AttachmentStore:
     def quota_used(self, project: str) -> int:
         """Stored bytes counted against ``project`` (unbound included)."""
 
-        with self._connect() as conn:
+        with self.connect() as conn:
             return _quota_used(conn, project)
 
     def quota_left(self, project: str) -> int:
@@ -119,6 +120,13 @@ class AttachmentStore:
         """
 
         return self.file_path(attachment.sha256).read_bytes()
+
+    def file_status(self, attachment: Attachment) -> str:
+        """``present``, ``missing``, or ``no_directory`` (likely a wrong path)."""
+
+        if not self._dir.is_dir():
+            return "no_directory"
+        return "present" if self.file_path(attachment.sha256).is_file() else "missing"
 
     # ------------------------------------------------------------------
     # Writes
@@ -145,7 +153,7 @@ class AttachmentStore:
         path = self.file_path(image.sha256)
         created_file = False
 
-        with self._connect() as conn:
+        with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 exists = conn.execute(
@@ -225,7 +233,7 @@ class AttachmentStore:
         """
 
         cutoff = _iso(self._clock() - timedelta(seconds=self._limits.unbound_ttl_seconds))
-        with self._connect() as conn:
+        with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 rows = conn.execute(
@@ -241,12 +249,7 @@ class AttachmentStore:
                     [(row["id"],) for row in rows],
                 )
                 for sha256 in {row["sha256"] for row in rows}:
-                    still_used = conn.execute(
-                        "SELECT 1 FROM journal_attachments "
-                        "WHERE sha256 = ? AND deleted_at IS NULL LIMIT 1",
-                        (sha256,),
-                    ).fetchone()
-                    if not still_used:
+                    if not live_attachments(conn, sha256):
                         # A file that is already gone counts as removed.
                         self.file_path(sha256).unlink(missing_ok=True)
                 conn.execute("COMMIT")
@@ -261,7 +264,13 @@ class AttachmentStore:
     # Helpers
     # ------------------------------------------------------------------
     @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        """Open a connection without implicit transactions.
+
+        Public for ``AttachmentDeleter``, which changes file and row in one
+        ``BEGIN IMMEDIATE`` transaction of its own.
+        """
+
         # isolation_level=None: no implicit transactions, so BEGIN IMMEDIATE
         # is issued explicitly where file and row must change together.
         conn = sqlite3.connect(
@@ -273,6 +282,17 @@ class AttachmentStore:
             yield conn
         finally:
             conn.close()
+
+
+def live_attachments(conn: sqlite3.Connection, sha256: str) -> tuple[Attachment, ...]:
+    """Every non-deleted attachment (any project) that uses the file ``sha256``."""
+
+    rows = conn.execute(
+        "SELECT * FROM journal_attachments "
+        "WHERE sha256 = ? AND deleted_at IS NULL ORDER BY created_at, id",
+        (sha256,),
+    ).fetchall()
+    return tuple(Attachment.from_row(row) for row in rows)
 
 
 def _quota_used(conn: sqlite3.Connection, project: str) -> int:

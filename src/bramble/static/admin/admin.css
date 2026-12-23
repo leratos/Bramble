@@ -540,3 +540,44 @@ textarea {
     white-space: normal;
   }
 }
+
+.attachment-list {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 0.7rem;
+}
+
+.attachment summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.attachment img,
+.attachment-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  margin: 0.6rem 0;
+}
+
+.attachment-deleted {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.attachment-filter,
+.pagination {
+  justify-content: start;
+  margin: 0 0 1rem;
+}
+
+.pagination {
+  align-items: center;
+  margin-top: 1rem;
+}
+
+.attachment-filter a[aria-current="page"] {
+  background: var(--surface-strong);
+  font-weight: 700;
+}

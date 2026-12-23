@@ -203,10 +203,19 @@ Danach:
 ```bash
 bramble-admin --db ./data/bramble.db \
     --admin-secret-file ./secrets/admin-ui.json \
-    --tokens-file ./secrets/tokens.json
+    --tokens-file ./secrets/tokens.json \
+    --attachments-dir ./data/attachments
 ```
 
+`--attachments-dir` (Env `BRAMBLE_ATTACHMENTS_DIR`) muss dasselbe Verzeichnis sein
+wie bei `bramble-server`.
+
 Die UI zeigt Dashboard, Projektliste, Projektansicht und Projektsuche.
+Einträge zeigen ihre Bilder; `/projects/<projekt>/attachments` listet alle Bilder
+eines Projekts mit dem belegten Speicher. Dort lässt sich ein Bild mit
+Pflichtbegründung löschen: Bei gebundenen Bildern bleiben Beschreibung und eine
+verlinkte `notiz`, bei ungebundenen nur ein Audit-Eintrag. Das funktioniert
+unabhängig von `BRAMBLE_ENABLE_ATTACHMENTS`; ein MCP-Tool zum Löschen gibt es nicht.
 Zeitstempel bleiben in der DB UTC, werden in der Admin-UI aber mit der
 Anzeige-Zeitzone formatiert (`--time-zone`, Env `BRAMBLE_ADMIN_TIME_ZONE`,
 Default `Europe/Berlin`) und ohne Sekunden dargestellt. Die UI ist

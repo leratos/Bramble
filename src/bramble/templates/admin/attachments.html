@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_attachments.html" import attachment_item with context %}
+
+{% block title %}{{ t('page_attachments') }}: {{ project }} - Bramble Admin{% endblock %}
+
+{% block content %}
+  <section class="page-head" aria-labelledby="attachments-title">
+    <div>
+      <p class="eyebrow"><a href="{{ url_for('project_detail', project=project) }}">{{ project }}</a></p>
+      <h1 id="attachments-title">{{ t('page_attachments') }}</h1>
+      <p>
+        {{ t('metric_quota') }}: {{ page.quota_used|admin_bytes }}
+        {{ t('text_quota_of') }} {{ page.quota_limit|admin_bytes }}
+      </p>
+    </div>
+  </section>
+
+  {% if notice %}
+    <p class="alert {% if notice.file != 'leftover' %}success{% endif %}" role="status">
+      {{ t('att_notice_deleted') }}: {{ notice.id }}.
+      {{ t('att_notice_file_' + notice.file) }}
+      {% if notice.entry %}{{ t('att_notice_entry') }}: #{{ notice.entry }}{% endif %}
+    </p>
+  {% endif %}
+
+  <nav class="entry-actions attachment-filter" aria-label="{{ t('aria_state_filter') }}">
+    {% for state in states %}
+      <a
+        href="{{ url_for('project_attachments', project=project) }}?state={{ state }}"
+        {% if state == page.state %}aria-current="page"{% endif %}
+      >{{ t('att_state_' + state) }} ({{ page.counts[state] }})</a>
+    {% endfor %}
+  </nav>
+
+  {% if page.counts.unbound %}
+    <p class="entry-status">{{ t('text_unbound_help') }}</p>
+  {% endif %}
+
+  <div class="entry-list">
+    {% for attachment in page.items %}
+      <article class="entry" id="{{ attachment.id }}">
+        <p class="entry-meta">
+          <span class="entry-status-text">{{ t('att_state_' + attachment.state) }}</span>
+          {% if attachment.is_bound %}
+            <span class="entry-meta-separator" aria-hidden="true">·</span>
+            <span>{{ t('att_entry') }} #{{ attachment.entry_id }}</span>
+          {% endif %}
+          <span class="entry-meta-separator" aria-hidden="true">·</span>
+          <span>{{ t('att_uploaded') }} <time datetime="{{ attachment.created_at }}">{{ attachment.created_at|admin_iso_datetime }}</time></span>
+          <span class="entry-meta-separator" aria-hidden="true">·</span>
+          <span>{{ attachment.id }}</span>
+        </p>
+        {{ attachment_item(attachment) }}
+      </article>
+    {% else %}
+      <p class="empty-state">{{ t('empty_no_attachments') }}</p>
+    {% endfor %}
+  </div>
+
+  {% if page.pages > 1 %}
+    <nav class="entry-actions pagination" aria-label="{{ t('aria_pagination') }}">
+      {% if page.page > 1 %}
+        <a rel="prev" href="{{ url_for('project_attachments', project=project) }}?state={{ page.state }}&amp;page={{ page.page - 1 }}">{{ t('action_previous') }}</a>
+      {% endif %}
+      <span>{{ t('label_page') }} {{ page.page }} / {{ page.pages }}</span>
+      {% if page.page < page.pages %}
+        <a rel="next" href="{{ url_for('project_attachments', project=project) }}?state={{ page.state }}&amp;page={{ page.page + 1 }}">{{ t('action_next') }}</a>
+      {% endif %}
+    </nav>
+  {% endif %}
+{% endblock %}

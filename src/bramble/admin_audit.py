@@ -94,6 +94,37 @@ class AdminAuditLog:
     ) -> AdminAuditEvent:
         """Append and return a sanitized audit event."""
 
+        with self._connect() as conn:
+            event = self.append_on(
+                conn,
+                actor=actor,
+                action=action,
+                target_type=target_type,
+                target=target,
+                result=result,
+                client_ip=client_ip,
+                details=details,
+            )
+            conn.commit()
+        return event
+
+    def append_on(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        actor: str,
+        action: str,
+        target_type: str,
+        target: str | None,
+        result: str,
+        client_ip: str | None = None,
+        details: Mapping[str, object] | None = None,
+    ) -> AdminAuditEvent:
+        """Like :meth:`append`, but inside the caller's transaction.
+
+        The event then exists exactly when the audited change was committed.
+        """
+
         actor = _require_non_empty(actor, "actor")
         action = _require_non_empty(action, "action")
         target_type = _require_non_empty(target_type, "target_type")
@@ -115,18 +146,16 @@ class AdminAuditLog:
             client_ip,
             json.dumps(sanitized_details, sort_keys=True),
         )
-        with self._connect() as conn:
-            cursor = conn.execute(
-                """
-                INSERT INTO admin_audit_events
-                    (timestamp, actor, action, target_type, target, result,
-                     client_ip, details_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                params,
-            )
-            conn.commit()
-            event_id = cursor.lastrowid
+        cursor = conn.execute(
+            """
+            INSERT INTO admin_audit_events
+                (timestamp, actor, action, target_type, target, result,
+                 client_ip, details_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            params,
+        )
+        event_id = cursor.lastrowid
 
         if event_id is None or event_id <= 0:
             raise RuntimeError("sqlite did not return a lastrowid")

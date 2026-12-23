@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import re
-import secrets
-from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qs, quote
+from urllib.parse import quote
 
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
@@ -17,6 +15,8 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
+from bramble.admin_attachment_read_model import AdminAttachmentReadModel
+from bramble.admin_attachment_routes import AdminAttachmentRoutes
 from bramble.admin_audit import AdminAuditLog
 from bramble.admin_auth import (
     SESSION_COOKIE_NAME,
@@ -26,16 +26,27 @@ from bramble.admin_auth import (
     SessionStore,
 )
 from bramble.admin_config import AdminConfig
+from bramble.admin_context import AdminContext
 from bramble.admin_i18n import make_translator
 from bramble.admin_read_model import AdminReadModel
 from bramble.admin_time import format_display_datetime, get_display_timezone
+from bramble.admin_web import PROJECT_RE as _PROJECT_RE
+from bramble.admin_web import admin_context as _ctx
+from bramble.admin_web import audit as _audit
+from bramble.admin_web import client_ip as _client_ip
+from bramble.admin_web import csrf_is_valid as _csrf_is_valid
+from bramble.admin_web import current_session as _current_session
+from bramble.admin_web import login_redirect as _login_redirect
+from bramble.admin_web import project_rows as _project_rows
+from bramble.admin_web import read_urlencoded_form as _read_urlencoded_form
+from bramble.admin_web import render as _render
+from bramble.admin_web import safe_next as _safe_next
+from bramble.attachment_deleter import AttachmentDeleter
+from bramble.attachment_store import AttachmentStore
 from bramble.journal_db import JournalDB
 from bramble.journal_entry import JournalEntry, JournalStatus
-from bramble.project_summary import ProjectSummary
 from bramble.token_store import TokenMutation, TokenStore
 
-_PROJECT_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-_MAX_FORM_BYTES = 64 * 1024
 _MAX_SEARCH_CHARS = 200
 _MAX_JOURNAL_TITLE_CHARS = 200
 _MAX_JOURNAL_PHASE_CHARS = 120
@@ -74,19 +85,6 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             ),
         )
         return response
-
-
-@dataclass(frozen=True, slots=True)
-class _AdminContext:
-    db: JournalDB
-    config: AdminConfig
-    authenticator: AdminAuthenticator
-    sessions: SessionStore
-    login_limiter: LoginRateLimiter
-    read_model: AdminReadModel
-    token_store: TokenStore
-    audit_log: AdminAuditLog
-    templates: Jinja2Templates
 
 
 def create_admin_app(
@@ -131,10 +129,27 @@ def create_admin_app(
     templates.env.filters["admin_datetime"] = (
         lambda value: format_display_datetime(value, display_tz)
     )
+    # Attachment rows carry their timestamps as ISO strings.
+    templates.env.filters["admin_iso_datetime"] = (
+        lambda value: format_display_datetime(datetime.fromisoformat(value), display_tz)
+    )
+    templates.env.filters["admin_bytes"] = _format_bytes
     templates.env.filters["admin_text"] = _render_admin_text
     # i18n: English-first, German optional, selected once via config.language.
     templates.env.globals["t"] = make_translator(config.language)
     templates.env.globals["lang"] = config.language
+
+    attachment_store = AttachmentStore(db.db_path, config.attachments_dir)
+    attachment_deleter = AttachmentDeleter(
+        attachment_store, audit_log, make_translator(config.language)
+    )
+    attachment_deleter.recover_parked_files()
+    attachment_routes = AdminAttachmentRoutes(
+        attachment_store,
+        AdminAttachmentReadModel(attachment_store),
+        attachment_deleter,
+        config.language,
+    )
 
     routes = [
         Route("/", dashboard, methods=["GET"], name="dashboard"),
@@ -176,6 +191,7 @@ def create_admin_app(
             methods=["POST"],
             name="project_status_update",
         ),
+        *attachment_routes.routes(),
         Mount(
             "/static",
             StaticFiles(directory=str(static_dir)),
@@ -183,7 +199,7 @@ def create_admin_app(
         ),
     ]
     app = Starlette(debug=False, routes=routes)
-    app.state.admin = _AdminContext(
+    app.state.admin = AdminContext(
         db=db,
         config=config,
         authenticator=authenticator,
@@ -851,25 +867,6 @@ async def global_search(request: Request) -> Response:
     )
 
 
-def _ctx(request: Request) -> _AdminContext:
-    return request.app.state.admin
-
-
-def _current_session(request: Request) -> AdminSession | None:
-    ctx = _ctx(request)
-    return ctx.sessions.get(request.cookies.get(SESSION_COOKIE_NAME))
-
-
-def _login_redirect(request: Request) -> RedirectResponse:
-    next_url = _safe_next(str(request.url.path))
-    if request.url.query:
-        next_url = _safe_next(f"{next_url}?{request.url.query}")
-    return RedirectResponse(
-        url=f"/login?next={quote(next_url, safe='/')}",
-        status_code=303,
-    )
-
-
 def _render_tokens(
     request: Request,
     session: AdminSession,
@@ -916,26 +913,6 @@ def _sync_token_projects(db: JournalDB, token_store: TokenStore) -> None:
     db.register_projects(token_projects)
 
 
-def _render(
-    request: Request,
-    template_name: str,
-    context: dict[str, object],
-    *,
-    status_code: int = 200,
-) -> Response:
-    return _ctx(request).templates.TemplateResponse(
-        request,
-        template_name,
-        context,
-        status_code=status_code,
-    )
-
-
-def _csrf_is_valid(session: AdminSession, form: dict[str, str]) -> bool:
-    token = form.get("csrf_token", "")
-    return secrets.compare_digest(token, session.csrf_token)
-
-
 def _audit_token_mutation(
     request: Request,
     session: AdminSession,
@@ -951,60 +928,6 @@ def _audit_token_mutation(
         result="success",
         details={"mutation": mutation.action},
     )
-
-
-def _audit(
-    request: Request,
-    session: AdminSession,
-    *,
-    action: str,
-    target_type: str,
-    target: str | None,
-    result: str,
-    details: dict[str, object] | None = None,
-) -> None:
-    _ctx(request).audit_log.append(
-        actor=session.actor,
-        action=action,
-        target_type=target_type,
-        target=target,
-        result=result,
-        client_ip=_client_ip(request),
-        details=details,
-    )
-
-
-async def _read_urlencoded_form(request: Request) -> dict[str, str]:
-    length = request.headers.get("content-length")
-    if length is not None:
-        try:
-            if int(length) > _MAX_FORM_BYTES:
-                return {}
-        except ValueError:
-            return {}
-    body = await request.body()
-    if len(body) > _MAX_FORM_BYTES:
-        return {}
-    try:
-        decoded = body.decode("utf-8")
-    except UnicodeDecodeError:
-        return {}
-    parsed = parse_qs(decoded, keep_blank_values=True)
-    return {key: values[0] if values else "" for key, values in parsed.items()}
-
-
-def _client_ip(request: Request) -> str:
-    if request.client is None or not request.client.host:
-        return "unknown"
-    return request.client.host
-
-
-def _safe_next(value: str | None) -> str:
-    if not value or not value.startswith("/") or value.startswith("//"):
-        return "/"
-    if "\r" in value or "\n" in value:
-        return "/"
-    return value
 
 
 def _set_session_cookie(
@@ -1023,15 +946,14 @@ def _set_session_cookie(
     )
 
 
-def _project_rows(projects: list[ProjectSummary]) -> list[dict[str, object]]:
-    return [
-        {
-            "name": project.name,
-            "entry_count": project.entry_count,
-            "last_timestamp": project.last_timestamp,
-        }
-        for project in projects
-    ]
+def _format_bytes(value: int) -> str:
+    """Decimal units, as in the attachment limits (MB = 10**6 bytes)."""
+
+    if value < 1000:
+        return f"{value} B"
+    if value < 1_000_000:
+        return f"{value / 1000:.1f} kB"
+    return f"{value / 1_000_000:.1f} MB"
 
 
 def _render_admin_text(value: object) -> object:

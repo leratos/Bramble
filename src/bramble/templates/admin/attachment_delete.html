@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_attachments.html" import attachment_facts with context %}
+
+{% block title %}{{ t('page_delete_image') }} - Bramble Admin{% endblock %}
+
+{% block content %}
+  <section class="page-head" aria-labelledby="delete-title">
+    <div>
+      <p class="eyebrow"><a href="{{ url_for('project_attachments', project=attachment.project) }}">{{ attachment.project }} · {{ t('page_attachments') }}</a></p>
+      <h1 id="delete-title">{{ t('page_delete_image') }}</h1>
+    </div>
+  </section>
+
+  {% if error %}
+    <p class="alert" role="alert">{{ t('att_error_' + error) }}</p>
+  {% endif %}
+
+  <section class="action-panel" aria-label="{{ attachment.id }}">
+    <p class="entry-content">{{ attachment.description }}</p>
+    <p class="entry-status">
+      {{ attachment.id }} · {{ attachment_facts(attachment) }} · {{ t('att_state_' + attachment.state) }}
+      {% if attachment.is_bound %}· {{ t('att_entry') }} #{{ attachment.entry_id }}{% endif %}
+    </p>
+    {% if attachment.is_deleted %}
+      <p>{{ t('att_see_entry') }} #{{ attachment.deletion_entry_id }}</p>
+    {% elif file_status == 'present' %}
+      <img
+        class="attachment-image"
+        src="{{ url_for('attachment_image', attachment_id=attachment.id) }}"
+        alt="{{ attachment.description }}"
+        width="{{ attachment.width }}"
+        height="{{ attachment.height }}"
+      >
+    {% elif file_status == 'missing' %}
+      <p class="alert" role="alert">{{ t('att_file_missing') }} {{ t('att_file_missing_delete') }}</p>
+    {% elif error != 'directory_missing' %}
+      <p class="alert" role="alert">{{ t('att_error_directory_missing') }}</p>
+    {% endif %}
+  </section>
+
+  {% if not attachment.is_deleted %}
+    {% if sharing %}
+      <section class="alert" role="note">
+        <p>{{ t('att_shared_warning') }}</p>
+        <ul>
+          {% for other in sharing %}
+            <li>
+              {{ other.project }} · {{ other.id }} ·
+              {% if other.is_bound %}{{ t('att_entry') }} #{{ other.entry_id }}{% else %}{{ t('att_state_unbound') }}{% endif %}
+              · {{ other.description }}
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endif %}
+
+    <section class="action-panel" aria-labelledby="hints-title">
+      <h2 id="hints-title">{{ t('heading_before_delete') }}</h2>
+      <ul>
+        <li><strong>{{ t('att_hint_final') }}</strong></li>
+        <li>{{ t('att_hint_backup') }}</li>
+        <li>{% if attachment.is_bound %}{{ t('att_hint_text_stays') }}{% else %}{{ t('att_hint_unbound') }}{% endif %}</li>
+        <li>{{ t('att_hint_copies') }}</li>
+      </ul>
+      {% if file_status != 'no_directory' %}
+        <form class="assist-form" method="post" action="{{ url_for('attachment_delete_submit', attachment_id=attachment.id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="state" value="{{ attachment.state }}">
+          <label>
+            {{ t('label_reason') }}
+            <textarea name="reason" rows="4" required maxlength="{{ reason_max }}" aria-describedby="reason-help">
+{{ reason }}</textarea>
+          </label>
+          <p id="reason-help">{% if attachment.is_bound %}{{ t('att_reason_public') }}{% else %}{{ t('att_reason_audit') }}{% endif %}</p>
+          <div class="chip-list">
+            <button class="danger" type="submit">{{ t('action_delete_final') }}</button>
+            <a href="{{ url_for('project_attachments', project=attachment.project) }}">{{ t('action_cancel') }}</a>
+          </div>
+        </form>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

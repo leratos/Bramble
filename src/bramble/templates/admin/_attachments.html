@@ -1,0 +1,38 @@
+{# Import "with context": url_for needs the request. #}
+{% macro attachment_facts(attachment) -%}
+  {{ attachment.role }} · {{ attachment.width }}×{{ attachment.height }} px · {{ attachment.stored_bytes|admin_bytes }}
+{%- endmacro %}
+
+{% macro attachment_item(attachment) %}
+  {% if attachment.is_deleted %}
+    <p class="attachment-deleted">
+      {{ t('att_deleted_text') }} {{ t('att_see_entry') }} #{{ attachment.deletion_entry_id }}
+      <span class="entry-status">{{ attachment_facts(attachment) }} · {{ attachment.description }}</span>
+    </p>
+  {% else %}
+    <details class="attachment">
+      <summary>{{ attachment.description }} <span class="entry-status">{{ attachment_facts(attachment) }}</span></summary>
+      <img
+        src="{{ url_for('attachment_image', attachment_id=attachment.id) }}"
+        alt="{{ attachment.description }}"
+        width="{{ attachment.width }}"
+        height="{{ attachment.height }}"
+        loading="lazy"
+      >
+      <p class="entry-actions">
+        <a href="{{ url_for('attachment_image', attachment_id=attachment.id) }}">{{ t('action_open_image') }}</a>
+        <a href="{{ url_for('attachment_delete', attachment_id=attachment.id) }}">{{ t('action_delete_image') }}</a>
+      </p>
+    </details>
+  {% endif %}
+{% endmacro %}
+
+{% macro entry_attachments(entry) %}
+  {% if entry.attachments %}
+    <div class="attachment-list" role="group" aria-label="{{ t('aria_attachments') }}">
+      {% for attachment in entry.attachments %}
+        {{ attachment_item(attachment) }}
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endmacro %}
