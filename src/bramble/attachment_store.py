@@ -13,6 +13,8 @@ Files are written to a temporary name and moved into place with
 :func:`os.replace`, so a reader never sees a partial PNG.
 
 The table itself is created by :meth:`bramble.journal_db.JournalDB.initialize`.
+Binding an upload to an entry happens in ``JournalDB.append``, in the same
+transaction as the entry.
 """
 
 from __future__ import annotations

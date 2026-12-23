@@ -296,7 +296,7 @@ Client-IP; ein vom Client mitgeschickter, gefälschter Header wird
 überschrieben. Bramble vertraut dem Header nur, weil der Request von
 `127.0.0.1` (diesem Proxy) kommt.
 
-### 6b. Bild-Anhänge (Phase 7.1, nur mit Feature-Flag)
+### 6b. Bild-Anhänge (Phase 7, nur mit Feature-Flag)
 
 Die Upload- und Download-Links (`/attachments/u/…`, `/attachments/d/…`)
 leitet nginx bisher **nicht** weiter. Für den Livetest den Block
@@ -326,6 +326,9 @@ journalctl -u bramble -n 30 --no-pager   # Warnung "image attachments enabled"
 Server legt das Verzeichnis beim Start an (Modus 0750, Dateien 0640). Ohne
 Basis-URL bricht der Start mit Flag ab (gewollt). Es gibt **keinen** Rückfall
 auf `BRAMBLE_OAUTH_PUBLIC_BASE_URL`.
+
+Seit Phase 7.2 gibt es `BRAMBLE_ENABLE_IMAGE_PROBE` nicht mehr. Ein alter
+Eintrag im Drop-in ist wirkungslos und kann entfernt werden.
 
 Prüfen, dass kein Link-Geheimnis im Log landet:
 

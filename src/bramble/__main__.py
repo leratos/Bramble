@@ -59,7 +59,7 @@ def main() -> None:
                 "BRAMBLE_ENABLE_ATTACHMENTS is ignored on the stdio transport; "
                 "image attachments need the http transport"
             )
-        server = JournalMCPServer(db, enable_image_probe=config.enable_image_probe)
+        server = JournalMCPServer(db)
         server.run(transport="stdio")
     else:
         # One-time attachment links carry their secret in the URL path; keep
@@ -86,7 +86,6 @@ def main() -> None:
                 http_middleware=http_middleware,
                 oauth_grant_store=grant_store,
                 oauth_allow_write=allow_write,
-                enable_image_probe=config.enable_image_probe,
                 **attachment_kwargs,
             )
             logger.info("OAuth authorization server enabled for http transport")
@@ -96,18 +95,12 @@ def main() -> None:
                 db,
                 auth_validator=auth_validator,
                 rate_limiter=rate_limiter,
-                enable_image_probe=config.enable_image_probe,
                 **attachment_kwargs,
-            )
-        if config.enable_image_probe:
-            logger.warning(
-                "image probe enabled: journal_image_probe is registered "
-                "(Phase-7.0 spike; switch BRAMBLE_ENABLE_IMAGE_PROBE off after testing)"
             )
         if config.enable_attachments:
             logger.warning(
                 "image attachments enabled: upload links and /attachments/ routes "
-                "are active (Phase 7.1; synthetic test images only until 7.4)"
+                "are active (synthetic test images only until Phase 7.4)"
             )
         server.run(transport="http", host=config.host, port=config.port)
 

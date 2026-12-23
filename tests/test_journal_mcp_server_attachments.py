@@ -335,3 +335,155 @@ class TestEndToEnd:
                     "journal_attachment_get",
                     {"attachment_id": "att_0000000000000001", "view": "thumbnail"},
                 )
+
+
+_REFERENCE_KEYS = {
+    "id",
+    "role",
+    "description",
+    "width",
+    "height",
+    "stored_bytes",
+    "deleted",
+}
+
+
+async def _upload(server: JournalMCPServer, client: Client, project: str = "bramble") -> str:
+    link = await client.call_tool(
+        "journal_attachment_upload_link",
+        {"project": project, "description": "Ist-Render", "role": "actual"},
+    )
+    transport = httpx.ASGITransport(app=server.app.http_app())
+    async with httpx.AsyncClient(transport=transport, base_url=_BASE) as http:
+        response = await http.post(
+            link.data["upload_url"],
+            files={"file": ("a.png", encode(random_image("RGB", (12, 9))), "image/png")},
+        )
+    assert response.status_code == 200, response.text
+    return link.data["attachment_id"]
+
+
+def _entry_lists(tool: str, data) -> list[list[dict]]:
+    if tool == "journal_digest":
+        return [data[key] for key in ("entries", "open_items", "decisions")]
+    if tool == "journal_context":
+        return [data[key] for key in ("recent", "open_items", "recent_decisions")]
+    return [data]
+
+
+class TestAppendWithAttachments:
+    async def test_upload_append_and_every_read_tool(self, db, tmp_path) -> None:
+        server = _server(db, tmp_path)
+        async with Client(server.app) as client:
+            attachment_id = await _upload(server, client)
+            appended = await client.call_tool(
+                "journal_append",
+                {
+                    "project": "bramble",
+                    "status": "in_arbeit",
+                    "content": "keyword",
+                    "tags": ["decision"],
+                    "attachments": [attachment_id],
+                },
+            )
+            [reference] = appended.data["attachments"]
+            assert set(reference) == _REFERENCE_KEYS
+            assert reference["id"] == attachment_id
+            assert (reference["width"], reference["height"]) == (12, 9)
+            assert (reference["role"], reference["deleted"]) == ("actual", False)
+
+            calls = {
+                "journal_read": {"project": "bramble"},
+                "journal_search": {"project": "bramble", "query": "keyword"},
+                "journal_search_all": {"query": "keyword"},
+                "journal_open_items": {"project": "bramble"},
+                "journal_digest": {"project": "bramble"},
+                "journal_context": {"project": "bramble"},
+            }
+            for tool, arguments in calls.items():
+                result = await client.call_tool(tool, arguments)
+                for entries in _entry_lists(tool, result.structured_content.get(
+                    "result", result.structured_content
+                )):
+                    assert [e["attachments"] for e in entries] == [[reference]], tool
+
+            shown = await client.call_tool(
+                "journal_attachment_get", {"attachment_id": attachment_id}
+            )
+            assert f"entry_id: {appended.data['id']}" in shown.content[0].text
+
+            resolved = await client.call_tool(
+                "journal_resolve", {"project": "bramble", "resolves": [appended.data["id"]]}
+            )
+            assert resolved.data["entry"]["attachments"] == []
+
+    async def test_foreign_attachment_writes_no_entry(self, db, tmp_path) -> None:
+        server = _server(db, tmp_path)
+        async with Client(server.app) as client:
+            attachment_id = await _upload(server, client, project="elder-berry")
+            with pytest.raises(ToolError, match=f"{attachment_id} belongs to project"):
+                await client.call_tool(
+                    "journal_append",
+                    {
+                        "project": "bramble",
+                        "status": "notiz",
+                        "content": "x",
+                        "attachments": [attachment_id],
+                    },
+                )
+        assert db.read("bramble") == []
+
+    async def test_link_not_used_yet(self, db, tmp_path) -> None:
+        async with Client(_server(db, tmp_path).app) as client:
+            link = await client.call_tool(
+                "journal_attachment_upload_link", {"project": "bramble", "description": "d"}
+            )
+            assert link.data["attachment_id"] in link.data["next_step"]
+            assert "journal_append" in link.data["next_step"]
+            with pytest.raises(ToolError, match="never uploaded"):
+                await client.call_tool(
+                    "journal_append",
+                    {
+                        "project": "bramble",
+                        "status": "notiz",
+                        "content": "x",
+                        "attachments": [link.data["attachment_id"]],
+                    },
+                )
+        assert db.read("bramble") == []
+
+
+class TestAppendWithFlagOff:
+    _ARGS = {"project": "bramble", "status": "notiz", "content": "x"}
+
+    async def test_parameter_stays_but_ids_are_refused(self, db: JournalDB) -> None:
+        async with Client(JournalMCPServer(db).app) as client:
+            tools = {t.name: t for t in await client.list_tools()}
+            assert "attachments" in tools["journal_append"].inputSchema["properties"]
+            assert "attachments" not in tools["journal_append"].inputSchema["required"]
+            with pytest.raises(ToolError, match="disabled on this server"):
+                await client.call_tool(
+                    "journal_append", self._ARGS | {"attachments": ["att_0000000000000001"]}
+                )
+            assert db.read("bramble") == []
+            for extra in ({}, {"attachments": []}, {"attachments": None}):
+                result = await client.call_tool("journal_append", self._ARGS | extra)
+                assert result.data["attachments"] == []
+
+    async def test_existing_references_stay_readable(self, db, tmp_path) -> None:
+        server = _server(db, tmp_path)
+        async with Client(server.app) as client:
+            attachment_id = await _upload(server, client)
+            await client.call_tool("journal_append", self._ARGS | {"attachments": [attachment_id]})
+        async with Client(JournalMCPServer(db).app) as client:
+            result = await client.call_tool("journal_read", {"project": "bramble"})
+        entry = result.structured_content["result"][0]
+        assert [a["id"] for a in entry["attachments"]] == [attachment_id]
+
+
+async def test_descriptions_no_longer_claim_to_be_searchable(db, tmp_path) -> None:
+    async with Client(_server(db, tmp_path).app) as client:
+        tools = {t.name: t for t in await client.list_tools()}
+    text = " ".join(tools["journal_attachment_upload_link"].description.split())
+    assert "only searchable text" not in text
+    assert "It is not searchable" in text

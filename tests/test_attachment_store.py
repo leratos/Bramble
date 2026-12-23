@@ -242,14 +242,10 @@ class TestCleanupUnbound:
     ) -> None:
         image = _image()
         _save(store, "att_0000000000000001", image)
-        entry = db.append(
-            JournalEntry(project="bramble", status=JournalStatus.NOTIZ, content="x")
+        db.append(
+            JournalEntry(project="bramble", status=JournalStatus.NOTIZ, content="x"),
+            attachment_ids=["att_0000000000000001"],
         )
-        with sqlite3.connect(db.db_path) as conn:
-            conn.execute(
-                "UPDATE journal_attachments SET entry_id = ?, bound_at = ? WHERE id = ?",
-                (entry.id, "2026-12-22T12:00:00+00:00", "att_0000000000000001"),
-            )
         clock.now += timedelta(days=3)
         assert store.cleanup_unbound() == 0
         assert store.get("att_0000000000000001").is_bound

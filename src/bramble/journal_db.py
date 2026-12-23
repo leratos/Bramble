@@ -29,9 +29,12 @@ import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from bramble.attachment import ATTACHMENT_ID_RE, Attachment
+from bramble.attachment_limits import AttachmentLimits
 from bramble.journal_context import JournalContext
 from bramble.journal_digest import JournalDigest
 from bramble.journal_entry import JournalEntry, JournalEntryLink, JournalStatus
@@ -59,6 +62,7 @@ _CONTEXT_N_RECENT_MAX = 100
 _CONTEXT_RELATED_PROJECTS_MAX = 5
 _CONTEXT_RELATED_SEARCH_LIMIT = 20
 _CONTEXT_SUGGESTIONS_MAX = 8
+_ATTACHMENTS_PER_ENTRY_MAX = AttachmentLimits().max_per_entry
 _DIGEST_RELATIVE_RANGES = {
     "24h": timedelta(hours=24),
     "7d": timedelta(days=7),
@@ -185,7 +189,8 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
     """,
     # Phase 7: image attachments. Created unconditionally (independent of the
     # feature flag) so the schema is stable; it stays empty while the flag is
-    # off. Rows are written only by AttachmentStore (attachment_store.py).
+    # off. AttachmentStore (attachment_store.py) inserts and cleans up rows;
+    # JournalDB.append only binds existing ones to the entry it writes.
     """
     CREATE TABLE IF NOT EXISTS journal_attachments (
         id                    TEXT PRIMARY KEY,
@@ -288,11 +293,19 @@ class JournalDB:
     # ------------------------------------------------------------------
     # Mutators
     # ------------------------------------------------------------------
-    def append(self, entry: JournalEntry) -> JournalEntry:
+    def append(
+        self, entry: JournalEntry, *, attachment_ids: object = ()
+    ) -> JournalEntry:
         """Insert ``entry`` and return a copy with the assigned id.
 
+        ``attachment_ids`` names uploaded, still unbound images of the same
+        project. They are bound in the same transaction as the insert: if
+        one of them cannot be bound, no entry is written and no attachment
+        changes.
+
         :raises ValueError: If ``entry.id`` is already set (suggesting
-            the caller is trying to re-insert a persisted row).
+            the caller is trying to re-insert a persisted row), or if an
+            attachment id is invalid or cannot be bound.
         """
 
         if not isinstance(entry, JournalEntry):
@@ -302,6 +315,11 @@ class JournalDB:
                 "entry.id is already set; refusing to insert. "
                 "Bramble is append-only."
             )
+        if entry.attachments:
+            raise ValueError(
+                "entry.attachments is a read-side view; pass attachment_ids instead"
+            )
+        wanted_attachments = _normalise_attachment_ids(attachment_ids)
 
         sql = (
             "INSERT INTO journal_entries "
@@ -321,6 +339,9 @@ class JournalDB:
         )
 
         with self._connect() as conn:
+            # The first statement is a write, so SQLite's write lock is held
+            # before any attachment is checked: a parallel append or
+            # AttachmentStore.cleanup_unbound runs entirely before or after.
             _upsert_project_for_entry(conn, entry.project, entry.timestamp_iso())
             cursor = conn.execute(sql, params)
             new_id = cursor.lastrowid
@@ -330,9 +351,15 @@ class JournalDB:
                 raise RuntimeError("sqlite did not return a lastrowid")
             _insert_entry_tags(conn, new_id, entry.tags, entry.timestamp_iso())
             _insert_entry_links(conn, new_id, entry.links, entry.timestamp_iso())
+            _bind_attachments(conn, new_id, entry.project, wanted_attachments)
+            attachments = (
+                _attachments_by_entry_id(conn, [new_id]).get(new_id, ())
+                if wanted_attachments
+                else ()
+            )
             conn.commit()
 
-        return entry.with_id(new_id)
+        return replace(entry.with_id(new_id), attachments=attachments)
 
     def register_project(
         self,
@@ -946,12 +973,14 @@ class JournalDB:
         tags_by_entry_id = _tags_by_entry_id(conn, entry_ids)
         links_by_entry_id = _outgoing_links_by_entry_id(conn, entry_ids)
         backlinks_by_entry_id = _incoming_links_by_entry_id(conn, entry_ids)
+        attachments_by_entry_id = _attachments_by_entry_id(conn, entry_ids)
         return [
             JournalDB._row_to_entry(
                 row,
                 tags=tags_by_entry_id.get(row["id"], ()),
                 links=links_by_entry_id.get(row["id"], ()),
                 backlinks=backlinks_by_entry_id.get(row["id"], ()),
+                attachments=attachments_by_entry_id.get(row["id"], ()),
             )
             for row in rows
         ]
@@ -963,6 +992,7 @@ class JournalDB:
         tags: tuple[str, ...] = (),
         links: tuple[JournalEntryLink, ...] = (),
         backlinks: tuple[JournalEntryLink, ...] = (),
+        attachments: tuple[Attachment, ...] = (),
     ) -> JournalEntry:
         return JournalEntry.from_row(
             id=row["id"],
@@ -978,6 +1008,7 @@ class JournalDB:
             tags=tags,
             links=links,
             backlinks=backlinks,
+            attachments=attachments,
         )
 
     @staticmethod
@@ -1264,6 +1295,101 @@ def _incoming_links_by_entry_id(
             JournalEntryLink(entry_id=row["from_entry_id"], relation=row["relation"])
         )
     return {entry_id: tuple(links) for entry_id, links in link_map.items()}
+
+
+def _normalise_attachment_ids(ids: object) -> tuple[str, ...]:
+    if ids is None:
+        return ()
+    if isinstance(ids, (str, bytes)):
+        raise TypeError("attachments must be a list of attachment ids, not a string")
+    try:
+        values = tuple(ids)  # type: ignore[arg-type]
+    except TypeError as exc:
+        raise TypeError("attachments must be a list of attachment ids") from exc
+    seen: set[str] = set()
+    for value in values:
+        if not isinstance(value, str):
+            raise TypeError("attachments must contain only attachment id strings")
+        if not ATTACHMENT_ID_RE.fullmatch(value):
+            raise ValueError(
+                f"attachment {value!r} is not a valid id (expected att_<16 hex digits>)"
+            )
+        if value in seen:
+            raise ValueError(f"attachment {value} is listed more than once")
+        seen.add(value)
+    if len(values) > _ATTACHMENTS_PER_ENTRY_MAX:
+        raise ValueError(
+            f"an entry may have at most {_ATTACHMENTS_PER_ENTRY_MAX} attachments, "
+            f"got {len(values)}"
+        )
+    return values
+
+
+def _bind_attachments(
+    conn: sqlite3.Connection,
+    entry_id: int,
+    project: str,
+    attachment_ids: tuple[str, ...],
+) -> None:
+    """Bind every id to ``entry_id`` or raise; the caller owns the transaction."""
+
+    # Fixed width like all journal_attachments timestamps.
+    bound_at = datetime.now(UTC).isoformat(timespec="microseconds")
+    for attachment_id in attachment_ids:
+        cursor = conn.execute(
+            """
+            UPDATE journal_attachments SET entry_id = ?, bound_at = ?
+            WHERE id = ? AND project = ?
+              AND entry_id IS NULL AND deleted_at IS NULL
+            """,
+            (entry_id, bound_at, attachment_id, project),
+        )
+        if cursor.rowcount != 1:
+            reason = _unbindable_reason(conn, attachment_id, project)
+            raise ValueError(
+                f"attachment {attachment_id} {reason}; no entry was written"
+            )
+
+
+def _unbindable_reason(
+    conn: sqlite3.Connection, attachment_id: str, project: str
+) -> str:
+    row = conn.execute(
+        "SELECT project, entry_id, deleted_at FROM journal_attachments WHERE id = ?",
+        (attachment_id,),
+    ).fetchone()
+    if row is None:
+        return (
+            "does not exist (never uploaded, or removed because it stayed "
+            "unbound for more than 24 hours)"
+        )
+    if row["project"] != project:
+        return f"belongs to project {row['project']!r}, not {project!r}"
+    if row["deleted_at"] is not None:
+        return "was deleted"
+    return f"is already bound to entry #{row['entry_id']}"
+
+
+def _attachments_by_entry_id(
+    conn: sqlite3.Connection,
+    entry_ids: list[int],
+) -> dict[int, tuple[Attachment, ...]]:
+    if not entry_ids:
+        return {}
+    placeholders = ",".join("?" for _ in entry_ids)
+    rows = conn.execute(
+        f"""
+        SELECT *
+        FROM journal_attachments
+        WHERE entry_id IN ({placeholders})
+        ORDER BY created_at ASC, id ASC
+        """,
+        entry_ids,
+    ).fetchall()
+    attachment_map: dict[int, list[Attachment]] = {}
+    for row in rows:
+        attachment_map.setdefault(row["entry_id"], []).append(Attachment.from_row(row))
+    return {entry_id: tuple(items) for entry_id, items in attachment_map.items()}
 
 
 def _upsert_project_for_entry(

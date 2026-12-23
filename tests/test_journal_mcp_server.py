@@ -153,6 +153,7 @@ class TestEntryToDict:
             "tags": [],
             "links": [],
             "backlinks": [],
+            "attachments": [],
         }
 
 
@@ -216,6 +217,7 @@ class TestJournalRead:
                 "tags",
                 "links",
                 "backlinks",
+                "attachments",
             }
 
     async def test_respects_n_argument(
@@ -289,6 +291,7 @@ class TestJournalAppend:
         assert result.data["tags"] == []
         assert result.data["links"] == []
         assert result.data["backlinks"] == []
+        assert result.data["attachments"] == []
 
     async def test_optional_fields_are_persisted(
         self, server: JournalMCPServer, db: JournalDB
@@ -588,6 +591,7 @@ class TestJournalSearchAll:
             "tags",
             "links",
             "backlinks",
+            "attachments",
         }
 
     async def test_filters_projects_statuses_and_tags(

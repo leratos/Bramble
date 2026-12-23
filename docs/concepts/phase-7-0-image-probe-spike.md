@@ -4,6 +4,13 @@ Journal: Auftrag `bramble#1848`, Rückfragen `#1849`, Antworten `#1850`,
 Start `#1851`. Hintergrund: `#1844` (Idee Bild-Anhänge), `#1845`
 (Kompatibilitätsbefund Dot), `#1847` (Entscheidungen cd/Lera).
 
+> **Abgeschlossen, Code entfernt (Phase 7.2, `#1901`).** Tool, Flag
+> `BRAMBLE_ENABLE_IMAGE_PROBE` und Module gibt es nicht mehr; dieses Dokument
+> bleibt als Protokoll. Eine Testkarte erzeugt jetzt
+> `scripts/attachment_pixel_check.py make card`. Aus der Entfernliste blieb nur
+> `_probe_principal`: Es heißt `_caller_principal` und gehört zu den
+> Anhang-Tools.
+
 ## Ziel
 
 Bevor Phase 7 (Bild-Anhänge im Journal) konzipiert wird, soll **pro Client**

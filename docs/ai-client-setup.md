@@ -62,7 +62,7 @@ below is just an overview.
 | --- | --- |
 | `journal_guide()` | Canonical, cross-project working conventions (call first) |
 | `journal_read(project, n=80)` | Read the latest entries of a project |
-| `journal_append(project, status, content, phase=None, title=None)` | Write a new entry |
+| `journal_append(project, status, content, phase=None, title=None, tags=None, links=None, attachments=None, ...)` | Write a new entry; `attachments` binds uploaded images by id (only if the server has attachments enabled) |
 | `journal_search(project, query, limit=20)` | Full-text search within a project |
 | `journal_search_all(...)` | Full-text search across all projects with optional filters |
 | `journal_context(project, n_recent=10, include_cross_project=True)` | Curated session-start context for a project |

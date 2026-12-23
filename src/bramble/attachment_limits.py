@@ -30,7 +30,7 @@ class AttachmentLimits:
     max_stored_bytes:
         Largest re-encoded PNG that may be stored (25 MB).
     max_per_entry:
-        Images per journal entry (5). Enforced from Phase 7.2 on.
+        Images per journal entry (5). Enforced by ``JournalDB.append``.
     project_quota_bytes:
         Stored bytes per project, unbound uploads included (500 MB).
     max_result_bytes:

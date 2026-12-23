@@ -30,6 +30,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
+from bramble.attachment import Attachment
+
 _TAG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _MAX_TAGS = 5
 
@@ -131,6 +133,11 @@ class JournalEntry:
         Timezone-aware ``datetime`` in UTC. Defaults to "now".
     id:
         Database row id. ``None`` until the entry has been persisted.
+    attachments:
+        Image attachments bound to the entry (Phase 7.2). A read-side view
+        of ``journal_attachments`` rows: new entries are bound by id via
+        ``JournalDB.append(entry, attachment_ids=...)``, never by setting
+        this field.
     """
 
     project: str
@@ -146,6 +153,7 @@ class JournalEntry:
     backlinks: tuple[JournalEntryLink, ...] = field(default_factory=tuple)
     timestamp: datetime = field(default_factory=_utc_now)
     id: int | None = None
+    attachments: tuple[Attachment, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         # ``frozen=True`` means we use ``object.__setattr__`` to
@@ -162,6 +170,7 @@ class JournalEntry:
         self._validate_links("links", id_keys=("to_entry_id", "entry_id"))
         self._validate_links("backlinks", id_keys=("from_entry_id", "entry_id"))
         self._validate_timestamp()
+        self._validate_attachments()
 
     # ------------------------------------------------------------------
     # Validation helpers
@@ -284,6 +293,19 @@ class JournalEntry:
         if self.timestamp.utcoffset() != UTC.utcoffset(self.timestamp):
             object.__setattr__(self, "timestamp", self.timestamp.astimezone(UTC))
 
+    def _validate_attachments(self) -> None:
+        if isinstance(self.attachments, (str, bytes)):
+            raise TypeError("attachments must be an iterable of Attachment values")
+        try:
+            normalised = tuple(self.attachments)
+        except TypeError as exc:
+            raise TypeError(
+                "attachments must be an iterable of Attachment values"
+            ) from exc
+        if not all(isinstance(item, Attachment) for item in normalised):
+            raise TypeError("attachments must contain only Attachment values")
+        object.__setattr__(self, "attachments", normalised)
+
     # ------------------------------------------------------------------
     # Serialisation helpers (used by JournalDB)
     # ------------------------------------------------------------------
@@ -314,6 +336,7 @@ class JournalEntry:
             backlinks=self.backlinks,
             timestamp=self.timestamp,
             id=new_id,
+            attachments=self.attachments,
         )
 
     @classmethod
@@ -333,6 +356,7 @@ class JournalEntry:
         tags: tuple[str, ...] = (),
         links: tuple[JournalEntryLink, ...] = (),
         backlinks: tuple[JournalEntryLink, ...] = (),
+        attachments: tuple[Attachment, ...] = (),
     ) -> JournalEntry:
         """Build an entry from a DB row.
 
@@ -358,6 +382,7 @@ class JournalEntry:
             backlinks=backlinks,
             timestamp=ts,
             id=id,
+            attachments=attachments,
         )
 
 

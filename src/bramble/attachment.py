@@ -15,8 +15,8 @@ class Attachment:
     """One row of ``journal_attachments``.
 
     Lifecycle (concept "Datenmodell"): *unbound* (``entry_id is None``) ->
-    *bound* -> *deleted*; there is no way back. Phase 7.1 only creates
-    unbound attachments; binding arrives in 7.2, deletion in 7.3.
+    *bound* -> *deleted*; there is no way back. Uploads start unbound,
+    ``JournalDB.append`` binds them (7.2), deletion arrives in 7.3.
     """
 
     id: str
